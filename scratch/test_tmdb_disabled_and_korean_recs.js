@@ -9,8 +9,8 @@ const scriptContent = fs.readFileSync(scriptPath, 'utf8');
 
 // Test 1: Version check
 console.log('Test 1: Version bump check');
-assert(scriptContent.includes('// @version      26.09.22.1'), 'Version should be bumped to 26.09.22.1');
-console.log('  ✔ Version is 26.09.22.1');
+assert(/@version\s+26\./.test(scriptContent), 'Version should be 26.x');
+console.log('  ✔ Version is 26.x');
 
 // Test 1b: Fetchrr removed from paste pages
 console.log('\nTest 1b: Fetchrr removed from paste sites (0g.gg, darklab, pst.moe)');

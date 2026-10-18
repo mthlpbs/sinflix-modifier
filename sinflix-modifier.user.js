@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SinFlix Modifier
 // @namespace    https://greasyfork.org/en/users/1490967-asurpbs
-// @version      26.09.22.1
+// @version      26.10.18
 // @description  Enhances SinFlix pages with Google & MyDramaList search icons, BuzzHeavier ID auto-linking, back-to-top button, inline search, customizable section ordering, and a SinFlix chat button. On BuzzHeavier folder pages: auto-splits episodes by quality (1080p/720p/540p etc.) into separate tables sorted highest-to-lowest. On pst.moe, p.darklab.sh & 0g.gg: clickable links, same-tab opening, and copy-all-links per resolution. On Transfer.it: direct download links, PotPlayer stream integration, and batch copy utilities powered by Dynamic Island. On mega.nz file/folder pages: Dynamic Island pill that opens Fetchrr.io with the link pre-filled. On fetchrr.io: auto-fills the mega link and clicks Parse.
 // @license      MIT
 // @author       asurpbs
@@ -2233,6 +2233,7 @@
             background: rgba(255, 255, 255, 0.03);
             transition: transform 0.22s ease, box-shadow 0.22s ease;
             flex-shrink: 0;
+            cursor: pointer;
         }
         .sfx-tmdb-gallery-item:hover {
             transform: scale(1.02);
@@ -2429,6 +2430,527 @@
             display: flex;
             align-items: center;
             gap: 4px;
+        }
+
+        /* Episode Guide Section (After Images) */
+        .sfx-episodes-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .sfx-episodes-title-wrap {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+        }
+        .sfx-episodes-section-count {
+            font-size: 12.5px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.45);
+        }
+        .sfx-episodes-season-selector {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            overflow-x: auto;
+            max-width: 100%;
+            padding: 2px 0;
+            box-sizing: border-box;
+        }
+        .sfx-episodes-season-selector::-webkit-scrollbar {
+            height: 4px;
+        }
+        .sfx-episodes-season-selector::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.16);
+            border-radius: 2px;
+        }
+        .sfx-season-pill {
+            background: rgba(255, 255, 255, 0.08) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            color: rgba(255, 255, 255, 0.72) !important;
+            font-family: inherit;
+            font-size: 11.5px;
+            font-weight: 600;
+            padding: 4px 12px;
+            border-radius: 14px;
+            cursor: pointer;
+            outline: none !important;
+            box-shadow: none !important;
+            white-space: nowrap;
+            transition: all 0.2s ease;
+        }
+        .sfx-season-pill:hover {
+            background: rgba(255, 255, 255, 0.16) !important;
+            color: #ffffff !important;
+            border-color: rgba(255, 255, 255, 0.28) !important;
+        }
+        .sfx-season-pill.sfx-active {
+            background: #ffffff !important;
+            color: #000000 !important;
+            border-color: #ffffff !important;
+            box-shadow: 0 2px 10px rgba(255, 255, 255, 0.25) !important;
+        }
+        .sfx-tmdb-episodes-scroll-container {
+            width: 100%;
+            overflow-x: auto;
+            scroll-snap-type: x mandatory;
+            padding: 4px 2px 14px 2px;
+            box-sizing: border-box;
+        }
+        .sfx-tmdb-episodes-scroll-container::-webkit-scrollbar {
+            height: 6px;
+        }
+        .sfx-tmdb-episodes-scroll-container::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .sfx-tmdb-episodes-scroll-container::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.14);
+            border-radius: 3px;
+        }
+        .sfx-tmdb-episodes-list {
+            display: flex;
+            gap: 16px;
+        }
+        .sfx-episode-card {
+            min-width: 270px;
+            max-width: 270px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            flex-shrink: 0;
+            scroll-snap-align: start;
+            cursor: pointer;
+            user-select: none;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.035);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            padding: 10px;
+            box-sizing: border-box;
+            transition: transform 0.22s cubic-bezier(0.2, 0, 0.2, 1), box-shadow 0.22s ease, border-color 0.22s ease, background 0.22s ease;
+        }
+        .sfx-episode-card:hover {
+            transform: translateY(-4px);
+            border-color: rgba(255, 255, 255, 0.3);
+            background: rgba(255, 255, 255, 0.07);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+        }
+        .sfx-ep-still-wrap {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            border-radius: 10px;
+            overflow: hidden;
+            background: rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sfx-ep-still {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .sfx-ep-still-fallback {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
+            color: rgba(255, 255, 255, 0.4);
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+        }
+        .sfx-ep-badge-num {
+            position: absolute;
+            bottom: 7px;
+            left: 7px;
+            padding: 2px 7px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 700;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #ffffff;
+            letter-spacing: 0.3px;
+        }
+        .sfx-ep-badge-runtime {
+            position: absolute;
+            bottom: 7px;
+            right: 7px;
+            padding: 2px 6px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 600;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            color: rgba(255, 255, 255, 0.85);
+        }
+        .sfx-ep-badge-rating {
+            position: absolute;
+            top: 7px;
+            right: 7px;
+            padding: 2px 6px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 700;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            color: #30d158;
+        }
+        .sfx-ep-info {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .sfx-ep-title {
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #ffffff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.3;
+        }
+        .sfx-ep-meta {
+            font-size: 11.5px;
+            color: rgba(255, 255, 255, 0.48);
+            line-height: 1.2;
+        }
+        .sfx-ep-desc {
+            font-size: 12px;
+            line-height: 1.45;
+            color: rgba(255, 255, 255, 0.65);
+            margin: 2px 0 0 0;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .sfx-episodes-loading, .sfx-episodes-empty {
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 13px;
+            padding: 24px;
+            text-align: center;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        /* Episode Detail Pop-up Modal */
+        .sfx-tmdb-episode-modal-backdrop {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(4, 4, 8, 0.85);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            z-index: 26500;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.24s ease;
+            box-sizing: border-box;
+            padding: 20px;
+        }
+        .sfx-tmdb-episode-modal-backdrop.sfx-open {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .sfx-tmdb-episode-modal-card {
+            background: #14141c;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 20px;
+            max-width: 620px;
+            width: 100%;
+            max-height: 88vh;
+            box-shadow: 0 32px 80px rgba(0, 0, 0, 0.95);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+            transform: scale(0.96);
+            transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+            box-sizing: border-box;
+        }
+        .sfx-tmdb-episode-modal-backdrop.sfx-open .sfx-tmdb-episode-modal-card {
+            transform: scale(1);
+        }
+        .sfx-ep-modal-banner {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            max-height: 280px;
+            background: #000000;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .sfx-ep-modal-banner-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .sfx-ep-modal-banner-gradient {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 70px;
+            background: linear-gradient(to bottom, transparent, #14141c);
+            pointer-events: none;
+        }
+        .sfx-ep-modal-close {
+            position: absolute;
+            top: 14px;
+            right: 14px;
+            z-index: 25;
+            background: rgba(0, 0, 0, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #ffffff;
+            border-radius: 50%;
+            width: 34px;
+            height: 34px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            padding: 0;
+            outline: none;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+        }
+        .sfx-ep-modal-close:hover {
+            background: rgba(255, 255, 255, 0.25);
+            transform: scale(1.08);
+            border-color: rgba(255, 255, 255, 0.5);
+        }
+        .sfx-ep-modal-close svg {
+            width: 17px;
+            height: 17px;
+            fill: currentColor;
+        }
+        .sfx-ep-modal-scroll {
+            overflow-y: auto;
+            padding: 14px 24px 20px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            flex: 1;
+            box-sizing: border-box;
+        }
+        .sfx-ep-modal-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+        .sfx-ep-modal-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.18);
+            border-radius: 3px;
+        }
+        .sfx-ep-modal-pill {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            color: #30d158;
+            background: rgba(48, 209, 88, 0.12);
+            border: 1px solid rgba(48, 209, 88, 0.32);
+            padding: 3px 10px;
+            border-radius: 12px;
+            width: fit-content;
+        }
+        .sfx-ep-modal-title {
+            font-size: 19px;
+            font-weight: 700;
+            color: #ffffff;
+            margin: 0;
+            line-height: 1.3;
+        }
+        .sfx-ep-modal-meta-row {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            font-size: 12.5px;
+            color: rgba(255, 255, 255, 0.65);
+            flex-wrap: wrap;
+        }
+        .sfx-ep-modal-desc-heading {
+            font-size: 11px;
+            font-weight: 700;
+            color: rgba(255, 255, 255, 0.4);
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            margin-top: 4px;
+        }
+        .sfx-ep-modal-desc {
+            font-size: 13.5px;
+            line-height: 1.65;
+            color: rgba(255, 255, 255, 0.85);
+            margin: 0;
+            word-break: break-word;
+            white-space: pre-line;
+        }
+        .sfx-ep-modal-footer {
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            padding: 12px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.3);
+            box-sizing: border-box;
+        }
+        .sfx-ep-nav-btn {
+            background: rgba(255, 255, 255, 0.08) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+            color: #ffffff !important;
+            font-family: inherit;
+            font-size: 12.5px;
+            font-weight: 600;
+            padding: 7px 16px;
+            border-radius: 16px;
+            cursor: pointer;
+            outline: none !important;
+            box-shadow: none !important;
+            transition: all 0.2s ease;
+        }
+        .sfx-ep-nav-btn:hover:not(:disabled) {
+            background: rgba(255, 255, 255, 0.18) !important;
+            border-color: rgba(255, 255, 255, 0.3) !important;
+            transform: translateY(-1px);
+        }
+        .sfx-ep-nav-btn:disabled {
+            opacity: 0.25 !important;
+            cursor: not-allowed !important;
+        }
+
+        /* Image Lightbox Pop-Up Modal */
+        .sfx-tmdb-image-modal-backdrop {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(4, 4, 8, 0.92);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            z-index: 27000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.24s ease;
+            box-sizing: border-box;
+            padding: 24px;
+        }
+        .sfx-tmdb-image-modal-backdrop.sfx-open {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .sfx-tmdb-image-modal-card {
+            position: relative;
+            max-width: 90vw;
+            max-height: 90vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .sfx-img-modal-view {
+            max-width: 90vw;
+            max-height: 82vh;
+            object-fit: contain;
+            border-radius: 14px;
+            box-shadow: 0 32px 80px rgba(0, 0, 0, 0.95);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            display: block;
+        }
+        .sfx-img-modal-close {
+            position: absolute;
+            top: -46px;
+            right: 0;
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            color: #ffffff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+            outline: none;
+            padding: 0;
+        }
+        .sfx-img-modal-close:hover {
+            background: rgba(255, 255, 255, 0.25);
+            transform: scale(1.08);
+        }
+        .sfx-img-modal-close svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+        }
+        .sfx-img-nav-arrow {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.72) !important;
+            border: 1px solid rgba(255, 255, 255, 0.22) !important;
+            color: #ffffff !important;
+            font-size: 24px;
+            font-weight: 300;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+            outline: none !important;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6) !important;
+            z-index: 10;
+            user-select: none;
+            padding: 0 0 2px 0;
+        }
+        .sfx-img-nav-arrow:hover {
+            background: rgba(255, 255, 255, 0.25) !important;
+            transform: translateY(-50%) scale(1.1);
+        }
+        .sfx-img-prev {
+            left: -60px;
+        }
+        .sfx-img-next {
+            right: -60px;
+        }
+        @media (max-width: 768px) {
+            .sfx-img-prev { left: 10px; }
+            .sfx-img-next { right: 10px; }
+            .sfx-img-modal-close { top: 10px; right: 10px; z-index: 20; }
+        }
+        .sfx-img-modal-counter {
+            margin-top: 12px;
+            font-size: 12px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.7);
+            background: rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            padding: 3px 12px;
+            border-radius: 12px;
+            letter-spacing: 0.5px;
         }
 
         /* Recommendations / Suggestions Section (After Image Section) */
@@ -8537,6 +9059,11 @@
         let currentPersonData = null;
         const tmdbNavStack = [];
         let activeTmdbIsPerson = false;
+        let activeEpisodeList = [];
+        let activeEpisodeIdx = 0;
+        let activeSeasonName = '';
+        let activeImageList = [];
+        let activeImageIdx = 0;
 
         const K_DRAMA_ALIASES = {
             'goblin': 'Guardian: The Lonely and Great God',
@@ -8731,9 +9258,13 @@
                 return null;
             }
 
-            // 5. Fetch full details with credits, images, external_ids, videos, alternative_titles, recommendations, similar
+            // 5. Fetch full details with credits, images, external_ids, videos, alternative_titles, recommendations, similar, season/1
             const detailType = searchRes.mediaType === 'movie' ? 'movie' : 'tv';
-            let detailUrl = `https://api.themoviedb.org/3/${detailType}/${searchRes.id}?append_to_response=credits,images,external_ids,videos,alternative_titles,recommendations,similar`;
+            const appends = ['credits', 'images', 'external_ids', 'videos', 'alternative_titles', 'recommendations', 'similar'];
+            if (detailType === 'tv') {
+                appends.push('season/1');
+            }
+            let detailUrl = `https://api.themoviedb.org/3/${detailType}/${searchRes.id}?append_to_response=${appends.join(',')}`;
             if (apiKey) detailUrl += `&api_key=${encodeURIComponent(apiKey)}`;
 
             const rawDetail = await makeSfxRequest(detailUrl, headers);
@@ -8764,7 +9295,11 @@
             }
 
             const detailType = mediaType === 'movie' ? 'movie' : 'tv';
-            let detailUrl = `https://api.themoviedb.org/3/${detailType}/${id}?append_to_response=credits,images,external_ids,videos,alternative_titles,recommendations,similar`;
+            const appends = ['credits', 'images', 'external_ids', 'videos', 'alternative_titles', 'recommendations', 'similar'];
+            if (detailType === 'tv') {
+                appends.push('season/1');
+            }
+            let detailUrl = `https://api.themoviedb.org/3/${detailType}/${id}?append_to_response=${appends.join(',')}`;
             if (apiKey) detailUrl += `&api_key=${encodeURIComponent(apiKey)}`;
 
             const rawDetail = await makeSfxRequest(detailUrl, headers);
@@ -8776,6 +9311,51 @@
 
             tmdbDataCache.set(cacheKey, detailData);
             return detailData;
+        }
+
+        async function fetchTmdbSeason(tvId, seasonNumber) {
+            const cacheKey = `tv:${tvId}:season:${seasonNumber}`;
+            if (tmdbDataCache.has(cacheKey)) {
+                return tmdbDataCache.get(cacheKey);
+            }
+
+            const { readToken, apiKey } = getTmdbCredentials();
+            if (!readToken && !apiKey) {
+                return null;
+            }
+
+            const headers = { 'Accept': 'application/json' };
+            if (readToken) {
+                headers['Authorization'] = `Bearer ${readToken}`;
+            }
+
+            let url = `https://api.themoviedb.org/3/tv/${tvId}/season/${seasonNumber}`;
+            if (apiKey) url += `?api_key=${encodeURIComponent(apiKey)}`;
+
+            try {
+                const raw = await makeSfxRequest(url, headers);
+                const seasonData = JSON.parse(raw);
+                tmdbDataCache.set(cacheKey, seasonData);
+                return seasonData;
+            } catch (err) {
+                console.warn('Failed to fetch TMDB season:', err);
+                return null;
+            }
+        }
+
+        function formatTmdbDate(dStr) {
+            if (!dStr) return '';
+            try {
+                const parts = String(dStr).split('-');
+                if (parts.length === 3) {
+                    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                    const y = parts[0];
+                    const m = months[parseInt(parts[1], 10) - 1] || parts[1];
+                    const d = parseInt(parts[2], 10);
+                    return `${m} ${d}, ${y}`;
+                }
+            } catch (_) {}
+            return dStr;
         }
 
         async function fetchTmdbPerson(personId) {
@@ -9208,6 +9788,104 @@
             }
         }
 
+        function updateEpisodeModalContent() {
+            if (!tmdbModalEl || !activeEpisodeList || !activeEpisodeList[activeEpisodeIdx]) return;
+            const ep = activeEpisodeList[activeEpisodeIdx];
+            const epNum = ep.episode_number || (activeEpisodeIdx + 1);
+            const epName = ep.name || `Episode ${epNum}`;
+
+            const bannerImg = tmdbModalEl.querySelector('#sfx-ep-modal-banner-img');
+            const stillUrl = ep.still_path
+                ? `https://image.tmdb.org/t/p/w780${ep.still_path}`
+                : (currentMediaData && currentMediaData.backdrop_path ? `https://image.tmdb.org/t/p/w780${currentMediaData.backdrop_path}` : '');
+            if (bannerImg) {
+                if (stillUrl) {
+                    bannerImg.src = stillUrl;
+                    bannerImg.style.display = 'block';
+                } else {
+                    bannerImg.style.display = 'none';
+                }
+            }
+
+            const pillEl = tmdbModalEl.querySelector('#sfx-ep-modal-pill');
+            if (pillEl) {
+                pillEl.textContent = `${activeSeasonName || ('Season ' + (ep.season_number || 1))} · Episode ${epNum}`;
+            }
+
+            const titleEl = tmdbModalEl.querySelector('#sfx-ep-modal-title');
+            if (titleEl) {
+                titleEl.textContent = `${epNum}. ${epName}`;
+            }
+
+            const metaRow = tmdbModalEl.querySelector('#sfx-ep-modal-meta-row');
+            if (metaRow) {
+                const epDate = ep.air_date ? formatTmdbDate(ep.air_date) : '';
+                const epRuntime = ep.runtime ? `${ep.runtime} min` : '';
+                const epRating = (typeof ep.vote_average === 'number' && ep.vote_average > 0)
+                    ? `★ ${ep.vote_average.toFixed(1)} / 10`
+                    : '';
+                metaRow.innerHTML = [
+                    epDate ? `<span>📅 ${escapeHtml(epDate)}</span>` : '',
+                    epRuntime ? `<span>⏱ ${escapeHtml(epRuntime)}</span>` : '',
+                    epRating ? `<span style="color: #30d158; font-weight: 700;">${escapeHtml(epRating)}</span>` : ''
+                ].filter(Boolean).join('');
+            }
+
+            const descEl = tmdbModalEl.querySelector('#sfx-ep-modal-desc');
+            if (descEl) {
+                descEl.textContent = ep.overview ? ep.overview : 'No description available for this episode.';
+            }
+
+            const prevBtn = tmdbModalEl.querySelector('#sfx-ep-modal-prev');
+            const nextBtn = tmdbModalEl.querySelector('#sfx-ep-modal-next');
+            if (prevBtn) {
+                prevBtn.disabled = activeEpisodeIdx <= 0;
+            }
+            if (nextBtn) {
+                nextBtn.disabled = activeEpisodeIdx >= activeEpisodeList.length - 1;
+            }
+        }
+
+        function openEpisodeDetailModal(epList, startIndex, seasonName) {
+            if (!tmdbModalEl) return;
+            activeEpisodeList = epList || [];
+            activeEpisodeIdx = startIndex || 0;
+            activeSeasonName = seasonName || '';
+
+            updateEpisodeModalContent();
+
+            const epModal = tmdbModalEl.querySelector('#sfx-tmdb-episode-modal');
+            if (epModal) {
+                epModal.classList.add('sfx-open');
+            }
+        }
+
+        function updateImageModalContent() {
+            if (!tmdbModalEl || !activeImageList || !activeImageList[activeImageIdx]) return;
+            const item = activeImageList[activeImageIdx];
+            const imgView = tmdbModalEl.querySelector('#sfx-img-modal-view');
+            if (imgView) {
+                imgView.src = item.fullUrl || item.url;
+            }
+            const counter = tmdbModalEl.querySelector('#sfx-img-modal-counter');
+            if (counter) {
+                counter.textContent = `${activeImageIdx + 1} / ${activeImageList.length}`;
+            }
+        }
+
+        function openImageLightbox(imagesList, startIndex) {
+            if (!tmdbModalEl) return;
+            activeImageList = imagesList || [];
+            activeImageIdx = startIndex || 0;
+
+            updateImageModalContent();
+
+            const imgModal = tmdbModalEl.querySelector('#sfx-tmdb-image-modal');
+            if (imgModal) {
+                imgModal.classList.add('sfx-open');
+            }
+        }
+
         function getInitials(name) {
             if (!name) return '??';
             const parts = name.trim().split(/\s+/);
@@ -9326,7 +10004,7 @@
             const creatorVal = modalWrap.querySelector('#sfx-media-creator-val');
             if (creatorVal) creatorVal.textContent = '';
 
-            // Clear cast, seasons, gallery & recommendations
+            // Clear cast, seasons, gallery, episodes & recommendations
             const castList = modalWrap.querySelector('#sfx-tmdb-cast-list');
             if (castList) castList.innerHTML = '';
             const seasonsList = modalWrap.querySelector('#sfx-tmdb-seasons-list');
@@ -9337,6 +10015,25 @@
             if (gallery) gallery.innerHTML = '';
             const galleryContainer = modalWrap.querySelector('#sfx-tmdb-gallery-container');
             if (galleryContainer) galleryContainer.style.display = 'none';
+            const episodesSection = modalWrap.querySelector('#sfx-tmdb-episodes-section');
+            if (episodesSection) episodesSection.style.display = 'none';
+            const episodesList = modalWrap.querySelector('#sfx-tmdb-episodes-list');
+            if (episodesList) episodesList.innerHTML = '';
+            const episodesCount = modalWrap.querySelector('#sfx-episodes-count');
+            if (episodesCount) episodesCount.textContent = '';
+            const episodesSelector = modalWrap.querySelector('#sfx-episodes-season-selector');
+            if (episodesSelector) {
+                episodesSelector.innerHTML = '';
+                episodesSelector.style.display = 'none';
+            }
+            const epModal = modalWrap.querySelector('#sfx-tmdb-episode-modal');
+            if (epModal) epModal.classList.remove('sfx-open');
+            const imgModal = modalWrap.querySelector('#sfx-tmdb-image-modal');
+            if (imgModal) imgModal.classList.remove('sfx-open');
+            activeEpisodeList = [];
+            activeEpisodeIdx = 0;
+            activeImageList = [];
+            activeImageIdx = 0;
             const recsList = modalWrap.querySelector('#sfx-tmdb-recs-list');
             if (recsList) recsList.innerHTML = '';
             const recsSection = modalWrap.querySelector('#sfx-tmdb-recommendations-section');
@@ -10057,6 +10754,20 @@
                                     </div>
                                 </div>
 
+                                <!-- Episode Guide Section (After Images) -->
+                                <div class="sfx-tmdb-section" id="sfx-tmdb-episodes-section" style="display: none;">
+                                    <div class="sfx-tmdb-section-header sfx-episodes-header">
+                                        <div class="sfx-episodes-title-wrap">
+                                            <span class="sfx-tmdb-section-title">Episode Guide</span>
+                                            <span class="sfx-episodes-section-count" id="sfx-episodes-count"></span>
+                                        </div>
+                                        <div class="sfx-episodes-season-selector" id="sfx-episodes-season-selector" style="display: none;"></div>
+                                    </div>
+                                    <div class="sfx-tmdb-episodes-scroll-container">
+                                        <div class="sfx-tmdb-episodes-list" id="sfx-tmdb-episodes-list"></div>
+                                    </div>
+                                </div>
+
                                 <!-- 4. Download Section -->
                                 <div class="sfx-tmdb-section" id="sfx-tmdb-download-section">
                                     <div class="sfx-tmdb-section-header">
@@ -10203,6 +10914,43 @@
                         <div class="sfx-tmdb-bio-content" id="sfx-tmdb-synopsis-content"></div>
                     </div>
                 </div>
+
+                <!-- Episode Detail Pop-up Modal -->
+                <div class="sfx-tmdb-episode-modal-backdrop" id="sfx-tmdb-episode-modal">
+                    <div class="sfx-tmdb-episode-modal-card">
+                        <div class="sfx-ep-modal-banner" id="sfx-ep-modal-banner">
+                            <button class="sfx-ep-modal-close" id="sfx-ep-modal-close" title="Close">
+                                <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+                            </button>
+                            <img class="sfx-ep-modal-banner-img" id="sfx-ep-modal-banner-img" src="" alt="Episode Still" />
+                            <div class="sfx-ep-modal-banner-gradient"></div>
+                        </div>
+                        <div class="sfx-ep-modal-scroll">
+                            <span class="sfx-ep-modal-pill" id="sfx-ep-modal-pill"></span>
+                            <h2 class="sfx-ep-modal-title" id="sfx-ep-modal-title"></h2>
+                            <div class="sfx-ep-modal-meta-row" id="sfx-ep-modal-meta-row"></div>
+                            <div class="sfx-ep-modal-desc-heading">Overview</div>
+                            <p class="sfx-ep-modal-desc" id="sfx-ep-modal-desc"></p>
+                        </div>
+                        <div class="sfx-ep-modal-footer">
+                            <button class="sfx-ep-nav-btn" id="sfx-ep-modal-prev">‹ Previous Episode</button>
+                            <button class="sfx-ep-nav-btn" id="sfx-ep-modal-next">Next Episode ›</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Image Lightbox Pop-up Modal -->
+                <div class="sfx-tmdb-image-modal-backdrop" id="sfx-tmdb-image-modal">
+                    <div class="sfx-tmdb-image-modal-card">
+                        <button class="sfx-img-modal-close" id="sfx-img-modal-close" title="Close">
+                            <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+                        </button>
+                        <button class="sfx-img-nav-arrow sfx-img-prev" id="sfx-img-modal-prev" title="Previous Image">‹</button>
+                        <img class="sfx-img-modal-view" id="sfx-img-modal-view" src="" alt="Full Image" />
+                        <button class="sfx-img-nav-arrow sfx-img-next" id="sfx-img-modal-next" title="Next Image">›</button>
+                        <span class="sfx-img-modal-counter" id="sfx-img-modal-counter"></span>
+                    </div>
+                </div>
             `;
             document.body.appendChild(modalWrap);
             tmdbModalEl = modalWrap;
@@ -10235,10 +10983,11 @@
             const galleryScroll = modalWrap.querySelector('#sfx-tmdb-gallery');
             const castScroll = modalWrap.querySelector('.sfx-tmdb-cast-scroll-container');
             const seasonsScroll = modalWrap.querySelector('.sfx-tmdb-seasons-scroll-container');
+            const episodesScroll = modalWrap.querySelector('.sfx-tmdb-episodes-scroll-container');
             const recsScroll = modalWrap.querySelector('.sfx-tmdb-recs-scroll-container');
             const personTvScroll = modalWrap.querySelector('#sfx-person-tv-container');
             const personMoviesScroll = modalWrap.querySelector('#sfx-person-movies-container');
-            [galleryScroll, castScroll, seasonsScroll, recsScroll, personTvScroll, personMoviesScroll].forEach(container => {
+            [galleryScroll, castScroll, seasonsScroll, episodesScroll, recsScroll, personTvScroll, personMoviesScroll].forEach(container => {
                 if (!container) return;
                 container.addEventListener('wheel', (e) => {
                     if (e.shiftKey && e.deltaY !== 0) {
@@ -10522,6 +11271,84 @@
                 });
             }
 
+            // Episode modal wiring
+            const epModal = modalWrap.querySelector('#sfx-tmdb-episode-modal');
+            const epModalClose = modalWrap.querySelector('#sfx-ep-modal-close');
+            const epModalPrev = modalWrap.querySelector('#sfx-ep-modal-prev');
+            const epModalNext = modalWrap.querySelector('#sfx-ep-modal-next');
+
+            if (epModalClose && epModal) {
+                epModalClose.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    epModal.classList.remove('sfx-open');
+                });
+            }
+            if (epModal) {
+                epModal.addEventListener('click', (e) => {
+                    if (e.target === epModal) {
+                        e.stopPropagation();
+                        epModal.classList.remove('sfx-open');
+                    }
+                });
+            }
+            if (epModalPrev) {
+                epModalPrev.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (activeEpisodeIdx > 0) {
+                        activeEpisodeIdx--;
+                        updateEpisodeModalContent();
+                    }
+                });
+            }
+            if (epModalNext) {
+                epModalNext.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (activeEpisodeIdx < activeEpisodeList.length - 1) {
+                        activeEpisodeIdx++;
+                        updateEpisodeModalContent();
+                    }
+                });
+            }
+
+            // Image Lightbox modal wiring
+            const imgModal = modalWrap.querySelector('#sfx-tmdb-image-modal');
+            const imgModalClose = modalWrap.querySelector('#sfx-img-modal-close');
+            const imgModalPrev = modalWrap.querySelector('#sfx-img-modal-prev');
+            const imgModalNext = modalWrap.querySelector('#sfx-img-modal-next');
+
+            if (imgModalClose && imgModal) {
+                imgModalClose.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    imgModal.classList.remove('sfx-open');
+                });
+            }
+            if (imgModal) {
+                imgModal.addEventListener('click', (e) => {
+                    if (e.target === imgModal) {
+                        e.stopPropagation();
+                        imgModal.classList.remove('sfx-open');
+                    }
+                });
+            }
+            if (imgModalPrev) {
+                imgModalPrev.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (activeImageList.length > 0) {
+                        activeImageIdx = (activeImageIdx - 1 + activeImageList.length) % activeImageList.length;
+                        updateImageModalContent();
+                    }
+                });
+            }
+            if (imgModalNext) {
+                imgModalNext.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (activeImageList.length > 0) {
+                        activeImageIdx = (activeImageIdx + 1) % activeImageList.length;
+                        updateImageModalContent();
+                    }
+                });
+            }
+
             // SinFlix download option (rentry.co/sin0flix)
             const dlSinflix = modalWrap.querySelector('#sfx-tmdb-dl-sinflix');
             const sinflixMsg = modalWrap.querySelector('#sfx-tmdb-sinflix-msg');
@@ -10570,6 +11397,16 @@
 
         function onTmdbKeydown(e) {
             if (e.key === 'Escape') {
+                const imgModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-image-modal') : null;
+                if (imgModal && imgModal.classList.contains('sfx-open')) {
+                    imgModal.classList.remove('sfx-open');
+                    return;
+                }
+                const epModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-episode-modal') : null;
+                if (epModal && epModal.classList.contains('sfx-open')) {
+                    epModal.classList.remove('sfx-open');
+                    return;
+                }
                 const trailerModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-trailer-modal') : null;
                 if (trailerModal && trailerModal.classList.contains('sfx-open')) {
                     stopTmdbMedia();
@@ -10586,6 +11423,32 @@
                     return;
                 }
                 closeTmdbModal();
+            } else if (e.key === 'ArrowLeft') {
+                const imgModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-image-modal') : null;
+                if (imgModal && imgModal.classList.contains('sfx-open') && activeImageList.length > 0) {
+                    activeImageIdx = (activeImageIdx - 1 + activeImageList.length) % activeImageList.length;
+                    updateImageModalContent();
+                    return;
+                }
+                const epModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-episode-modal') : null;
+                if (epModal && epModal.classList.contains('sfx-open') && activeEpisodeIdx > 0) {
+                    activeEpisodeIdx--;
+                    updateEpisodeModalContent();
+                    return;
+                }
+            } else if (e.key === 'ArrowRight') {
+                const imgModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-image-modal') : null;
+                if (imgModal && imgModal.classList.contains('sfx-open') && activeImageList.length > 0) {
+                    activeImageIdx = (activeImageIdx + 1) % activeImageList.length;
+                    updateImageModalContent();
+                    return;
+                }
+                const epModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-episode-modal') : null;
+                if (epModal && epModal.classList.contains('sfx-open') && activeEpisodeIdx < activeEpisodeList.length - 1) {
+                    activeEpisodeIdx++;
+                    updateEpisodeModalContent();
+                    return;
+                }
             }
         }
 
@@ -10606,6 +11469,10 @@
                 if (synopsisModal) synopsisModal.classList.remove('sfx-open');
                 const trailerModal = tmdbModalEl.querySelector('#sfx-tmdb-trailer-modal');
                 if (trailerModal) trailerModal.classList.remove('sfx-open');
+                const epModal = tmdbModalEl.querySelector('#sfx-tmdb-episode-modal');
+                if (epModal) epModal.classList.remove('sfx-open');
+                const imgModal = tmdbModalEl.querySelector('#sfx-tmdb-image-modal');
+                if (imgModal) imgModal.classList.remove('sfx-open');
                 resetMediaState(tmdbModalEl);
                 document.body.style.overflow = '';
                 document.documentElement.style.overflow = '';
@@ -11270,7 +12137,7 @@
                         ? `<div class="sfx-season-badge">★ ${s.vote_average.toFixed(1)}</div>`
                         : '';
                     return `
-                        <div class="sfx-season-card" title="${escapeHtml(s.name || `Season ${s.season_number}`)}${s.overview ? `\n\n${escapeHtml(s.overview)}` : ''}">
+                        <div class="sfx-season-card" data-season-num="${s.season_number}" title="${escapeHtml(s.name || `Season ${s.season_number}`)}${s.overview ? `\n\n${escapeHtml(s.overview)}` : ''}">
                             <div class="sfx-season-poster-wrap">
                                 ${posterInner}
                                 ${badge}
@@ -11290,22 +12157,184 @@
             const galleryEl = modalWrap.querySelector('#sfx-tmdb-gallery');
             const backdrops = (data.images && data.images.backdrops) ? data.images.backdrops : [];
             const imagesToShow = [];
-            backdrops.forEach(b => {
-                if (b.file_path && imagesToShow.length < 15) {
-                    imagesToShow.push(`https://image.tmdb.org/t/p/w780${b.file_path}`);
+            const seenFilePaths = new Set();
+
+            for (const b of backdrops) {
+                if (b.file_path && !seenFilePaths.has(b.file_path) && imagesToShow.length < 20) {
+                    seenFilePaths.add(b.file_path);
+                    imagesToShow.push({
+                        url: `https://image.tmdb.org/t/p/w780${b.file_path}`,
+                        fullUrl: `https://image.tmdb.org/t/p/w1280${b.file_path}`,
+                        title: title
+                    });
                 }
-            });
-            if (imagesToShow.length === 0 && data.backdrop_path) {
-                imagesToShow.push(`https://image.tmdb.org/t/p/w780${data.backdrop_path}`);
+            }
+            if (imagesToShow.length === 0 && data.backdrop_path && !seenFilePaths.has(data.backdrop_path)) {
+                imagesToShow.push({
+                    url: `https://image.tmdb.org/t/p/w780${data.backdrop_path}`,
+                    fullUrl: `https://image.tmdb.org/t/p/w1280${data.backdrop_path}`,
+                    title: title
+                });
             }
 
             if (imagesToShow.length > 0) {
-                galleryEl.innerHTML = imagesToShow.map(url => `
-                    <img class="sfx-tmdb-gallery-item" src="${url}" alt="${escapeHtml(title)}" loading="lazy" />
+                galleryEl.innerHTML = imagesToShow.map((imgItem, idx) => `
+                    <img class="sfx-tmdb-gallery-item" data-img-idx="${idx}" src="${imgItem.url}" alt="${escapeHtml(title)}" title="Click to view full image" loading="lazy" />
                 `).join('');
+
+                galleryEl.querySelectorAll('.sfx-tmdb-gallery-item').forEach(imgEl => {
+                    imgEl.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const idx = parseInt(imgEl.getAttribute('data-img-idx'), 10) || 0;
+                        openImageLightbox(imagesToShow, idx);
+                    });
+                });
+
                 gallerySection.style.display = 'block';
             } else {
                 gallerySection.style.display = 'none';
+            }
+
+            // 8a. Episode Guide Section (After Images Section)
+            const episodesSection = modalWrap.querySelector('#sfx-tmdb-episodes-section');
+            const episodesListEl = modalWrap.querySelector('#sfx-tmdb-episodes-list');
+            const episodesCountEl = modalWrap.querySelector('#sfx-episodes-count');
+            const episodesSelectorEl = modalWrap.querySelector('#sfx-episodes-season-selector');
+
+            if (isTv && regularSeasons.length > 0) {
+                let currentEpSeasonNum = regularSeasons[0].season_number;
+                const cachedSeasonEpisodes = {};
+
+                // If primary season was pre-appended in data['season/1'] etc, pre-cache it
+                const primarySeasonKey = `season/${currentEpSeasonNum}`;
+                if (data[primarySeasonKey] && data[primarySeasonKey].episodes) {
+                    cachedSeasonEpisodes[currentEpSeasonNum] = data[primarySeasonKey].episodes;
+                }
+
+                // Render Season Selector if > 1 regular season
+                if (regularSeasons.length > 1) {
+                    episodesSelectorEl.innerHTML = regularSeasons.map(s => `
+                        <button class="sfx-season-pill ${s.season_number === currentEpSeasonNum ? 'sfx-active' : ''}" data-season-num="${s.season_number}">
+                            ${escapeHtml(s.name || `Season ${s.season_number}`)}
+                        </button>
+                    `).join('');
+                    episodesSelectorEl.style.display = 'flex';
+
+                    episodesSelectorEl.querySelectorAll('.sfx-season-pill').forEach(pill => {
+                        pill.addEventListener('click', async (e) => {
+                            e.stopPropagation();
+                            const sNum = parseInt(pill.getAttribute('data-season-num'), 10);
+                            if (sNum && sNum !== currentEpSeasonNum) {
+                                currentEpSeasonNum = sNum;
+                                episodesSelectorEl.querySelectorAll('.sfx-season-pill').forEach(p => {
+                                    p.classList.toggle('sfx-active', parseInt(p.getAttribute('data-season-num'), 10) === currentEpSeasonNum);
+                                });
+                                await loadAndRenderEpisodes(currentEpSeasonNum);
+                            }
+                        });
+                    });
+                } else {
+                    episodesSelectorEl.style.display = 'none';
+                    episodesSelectorEl.innerHTML = '';
+                }
+
+                async function loadAndRenderEpisodes(seasonNum) {
+                    let epList = cachedSeasonEpisodes[seasonNum];
+                    if (!epList) {
+                        episodesListEl.innerHTML = '<div class="sfx-episodes-loading">Loading episodes...</div>';
+                        try {
+                            const seasonData = await fetchTmdbSeason(data.id, seasonNum);
+                            if (seasonData && seasonData.episodes) {
+                                epList = seasonData.episodes;
+                                cachedSeasonEpisodes[seasonNum] = epList;
+                            }
+                        } catch (err) {
+                            console.warn('Failed to load season episodes:', err);
+                        }
+                    }
+
+                    if (!epList || epList.length === 0) {
+                        if (episodesCountEl) episodesCountEl.textContent = '(0 Episodes)';
+                        episodesListEl.innerHTML = '<div class="sfx-episodes-empty">No episode information available.</div>';
+                        return;
+                    }
+
+                    if (episodesCountEl) episodesCountEl.textContent = `(${epList.length} Episodes)`;
+
+                    const sObj = regularSeasons.find(s => s.season_number === seasonNum);
+                    const sName = sObj ? (sObj.name || `Season ${seasonNum}`) : `Season ${seasonNum}`;
+
+                    episodesListEl.innerHTML = epList.map((ep, idx) => {
+                        const epNum = ep.episode_number || (idx + 1);
+                        const epName = ep.name || `Episode ${epNum}`;
+                        const epDate = ep.air_date ? formatTmdbDate(ep.air_date) : '';
+                        const epRuntime = ep.runtime ? `${ep.runtime}m` : '';
+                        const epMeta = [epDate, epRuntime].filter(Boolean).join(' · ');
+                        const stillUrl = ep.still_path
+                            ? `https://image.tmdb.org/t/p/w500${ep.still_path}`
+                            : (data.backdrop_path ? `https://image.tmdb.org/t/p/w500${data.backdrop_path}` : '');
+                        const scoreBadge = (typeof ep.vote_average === 'number' && ep.vote_average > 0)
+                            ? `<div class="sfx-ep-badge-rating">★ ${ep.vote_average.toFixed(1)}</div>`
+                            : '';
+                        const runtimeBadge = epRuntime
+                            ? `<div class="sfx-ep-badge-runtime">${epRuntime}</div>`
+                            : '';
+                        const epOverview = ep.overview ? escapeHtml(ep.overview) : 'No description available for this episode.';
+
+                        const stillInner = stillUrl
+                            ? `<img class="sfx-ep-still" src="${stillUrl}" alt="${escapeHtml(epName)}" loading="lazy" />`
+                            : `<div class="sfx-ep-still-fallback"><span>EP ${epNum}</span></div>`;
+
+                        return `
+                            <div class="sfx-episode-card" data-ep-idx="${idx}" tabindex="0" role="button" title="${escapeHtml(epName)}">
+                                <div class="sfx-ep-still-wrap">
+                                    ${stillInner}
+                                    <div class="sfx-ep-badge-num">EP ${epNum}</div>
+                                    ${runtimeBadge}
+                                    ${scoreBadge}
+                                </div>
+                                <div class="sfx-ep-info">
+                                    <span class="sfx-ep-title">${escapeHtml(epNum)}. ${escapeHtml(epName)}</span>
+                                    ${epMeta ? `<span class="sfx-ep-meta">${escapeHtml(epMeta)}</span>` : ''}
+                                    <p class="sfx-ep-desc">${epOverview}</p>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+
+                    episodesListEl.querySelectorAll('.sfx-episode-card').forEach(card => {
+                        card.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            const idx = parseInt(card.getAttribute('data-ep-idx'), 10) || 0;
+                            openEpisodeDetailModal(epList, idx, sName);
+                        });
+                    });
+                }
+
+                // Initial load of primary season episodes
+                loadAndRenderEpisodes(currentEpSeasonNum);
+                episodesSection.style.display = 'block';
+
+                // Wire season cards in Seasons section to switch season & scroll to Episode Guide
+                modalWrap.querySelectorAll('.sfx-season-card').forEach(sCard => {
+                    sCard.style.cursor = 'pointer';
+                    sCard.addEventListener('click', async (e) => {
+                        e.stopPropagation();
+                        const targetSeason = parseInt(sCard.getAttribute('data-season-num'), 10);
+                        if (targetSeason) {
+                            currentEpSeasonNum = targetSeason;
+                            if (episodesSelectorEl) {
+                                episodesSelectorEl.querySelectorAll('.sfx-season-pill').forEach(p => {
+                                    p.classList.toggle('sfx-active', parseInt(p.getAttribute('data-season-num'), 10) === currentEpSeasonNum);
+                                });
+                            }
+                            await loadAndRenderEpisodes(targetSeason);
+                            episodesSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }
+                    });
+                });
+            } else {
+                if (episodesSection) episodesSection.style.display = 'none';
             }
 
             // 8b. Recommendations / Suggestions Section (After Image Section, Korean only)
