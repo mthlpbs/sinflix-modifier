@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SinFlix Modifier
 // @namespace    https://greasyfork.org/en/users/1490967-asurpbs
-// @version      26.10.18
+// @version      26.11.14
 // @description  Enhances SinFlix pages with Google & MyDramaList search icons, BuzzHeavier ID auto-linking, back-to-top button, inline search, customizable section ordering, and a SinFlix chat button. On BuzzHeavier folder pages: auto-splits episodes by quality (1080p/720p/540p etc.) into separate tables sorted highest-to-lowest. On pst.moe, p.darklab.sh & 0g.gg: clickable links, same-tab opening, and copy-all-links per resolution. On Transfer.it: direct download links, PotPlayer stream integration, and batch copy utilities powered by Dynamic Island. On mega.nz file/folder pages: Dynamic Island pill that opens Fetchrr.io with the link pre-filled. On fetchrr.io: auto-fills the mega link and clicks Parse.
 // @license      MIT
 // @author       asurpbs
@@ -5000,21 +5000,22 @@
     // Append styles instantly at document-start to prevent FOUC
     if (typeof GM_addStyle !== 'undefined') {
         GM_addStyle(css);
-    }
-    const style = document.createElement('style');
-    style.textContent = css;
-    const target = document.head || document.documentElement;
-    if (target) {
-        target.appendChild(style);
     } else {
-        const observer = new MutationObserver(() => {
-            const root = document.documentElement;
-            if (root) {
-                root.appendChild(style);
-                observer.disconnect();
-            }
-        });
-        observer.observe(document, { childList: true, subtree: true });
+        const style = document.createElement('style');
+        style.textContent = css;
+        const target = document.head || document.documentElement;
+        if (target) {
+            target.appendChild(style);
+        } else {
+            const observer = new MutationObserver(() => {
+                const root = document.documentElement;
+                if (root) {
+                    root.appendChild(style);
+                    observer.disconnect();
+                }
+            });
+            observer.observe(document, { childList: true, subtree: true });
+        }
     }
 
     // --- Dynamic Island logic ---
@@ -5023,6 +5024,15 @@
 
     function escapeRegex(string) {
         return string.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function highlightActiveMatch() {
@@ -5075,25 +5085,27 @@
              textNodes.push(node);
          }
 
-         const regex = new RegExp(`(${escapeRegex(query)})`, 'gi');
+         const regex = new RegExp(escapeRegex(query), 'gi');
          matches = [];
 
          textNodes.forEach(node => {
              const val = node.nodeValue;
-             if (regex.test(val)) {
-                 const span = document.createElement('span');
-                 span.innerHTML = val.replace(regex, '<span class="sfx-search-highlight">$1</span>');
-
-                 const highlights = Array.from(span.querySelectorAll('.sfx-search-highlight'));
-                 node.parentNode.replaceChild(span, node);
-
-                 const parent = span.parentNode;
-                 while (span.firstChild) {
-                     parent.insertBefore(span.firstChild, span);
-                 }
-                 parent.removeChild(span);
-
-                 matches.push(...highlights);
+             regex.lastIndex = 0;
+             const fragment = document.createDocumentFragment();
+             let lastIndex = 0;
+             let match;
+             while ((match = regex.exec(val)) !== null) {
+                 fragment.appendChild(document.createTextNode(val.slice(lastIndex, match.index)));
+                 const highlight = document.createElement('span');
+                 highlight.className = 'sfx-search-highlight';
+                 highlight.textContent = match[0];
+                 fragment.appendChild(highlight);
+                 matches.push(highlight);
+                 lastIndex = match.index + match[0].length;
+             }
+             if (lastIndex > 0) {
+                 fragment.appendChild(document.createTextNode(val.slice(lastIndex)));
+                 node.parentNode.replaceChild(fragment, node);
              }
          });
 
@@ -5204,6 +5216,7 @@
         const toggleBuzzheavierSplit = wrap.querySelector('#sfx-toggle-buzzheavier-split');
         const toggleBuzzheavierCopyAll = wrap.querySelector('#sfx-toggle-buzzheavier-copy-all');
         const toggleBuzzheavierCustomSelect = wrap.querySelector('#sfx-toggle-buzzheavier-custom-select');
+        const selectBuzzheavierDownloadStyle = wrap.querySelector('#sfx-select-buzzheavier-download-style');
         const selectDownloadStyle = wrap.querySelector('#sfx-select-download-style');
         const toggleDramaSearch = wrap.querySelector('#sfx-toggle-drama-search');
         const toggleMoveOngoing = wrap.querySelector('#sfx-toggle-move-ongoing');
@@ -5413,10 +5426,15 @@
             }
         });
 
-        if (toggleBuzzheavierSplit) {
-            toggleBuzzheavierSplit.checked = getSetting('sfx-bh-quality-split', true);
-            toggleBuzzheavierSplit.addEventListener('change', () => {
-                setSetting('sfx-bh-quality-split', toggleBuzzheavierSplit.checked);
+        for (const [toggle, key] of [
+            [toggleBuzzheavierSplit, 'sfx-bh-quality-split'],
+            [toggleBuzzheavierCopyAll, 'sfx-bh-copy-all'],
+            [toggleBuzzheavierCustomSelect, 'sfx-bh-custom-select']
+        ]) {
+            if (!toggle) continue;
+            toggle.checked = getSetting(key, true);
+            toggle.addEventListener('change', () => {
+                setSetting(key, toggle.checked);
                 if (window.location.hostname.includes('buzzheavier.com')) {
                     if (typeof bhRunEnhance === 'function') bhRunEnhance();
                     else enhanceBuzzheavierContent();
@@ -5424,25 +5442,10 @@
             });
         }
 
-        if (toggleBuzzheavierCopyAll) {
-            toggleBuzzheavierCopyAll.checked = getSetting('sfx-bh-copy-all', true);
-            toggleBuzzheavierCopyAll.addEventListener('change', () => {
-                setSetting('sfx-bh-copy-all', toggleBuzzheavierCopyAll.checked);
-                if (window.location.hostname.includes('buzzheavier.com')) {
-                    if (typeof bhRunEnhance === 'function') bhRunEnhance();
-                    else enhanceBuzzheavierContent();
-                }
-            });
-        }
-
-        if (toggleBuzzheavierCustomSelect) {
-            toggleBuzzheavierCustomSelect.checked = getSetting('sfx-bh-custom-select', true);
-            toggleBuzzheavierCustomSelect.addEventListener('change', () => {
-                setSetting('sfx-bh-custom-select', toggleBuzzheavierCustomSelect.checked);
-                if (window.location.hostname.includes('buzzheavier.com')) {
-                    if (typeof bhRunEnhance === 'function') bhRunEnhance();
-                    else enhanceBuzzheavierContent();
-                }
+        if (selectBuzzheavierDownloadStyle) {
+            selectBuzzheavierDownloadStyle.value = getSetting('sfx-buzzheavier-download-style', 'tab');
+            selectBuzzheavierDownloadStyle.addEventListener('change', () => {
+                setSetting('sfx-buzzheavier-download-style', selectBuzzheavierDownloadStyle.value);
             });
         }
 
@@ -5510,6 +5513,7 @@
         toggleMegaFetchrr.checked = getSetting('sfx-mega-fetchrr-enabled', true);
         toggleMegaFetchrr.addEventListener('change', () => {
             setSetting('sfx-mega-fetchrr-enabled', toggleMegaFetchrr.checked);
+            if (window.location.hostname.includes('mega.nz')) showMegaFetchrrPill();
         });
 
         selectMegaFetchrrStyle.value = getSetting('sfx-mega-fetchrr-open-style', 'tab');
@@ -6251,8 +6255,13 @@
     }
 
     function showMegaFetchrrPill() {
+        if (!getSetting('sfx-mega-fetchrr-enabled', true)) {
+            const existingPill = document.getElementById('sfx-fetchrr-pill');
+            if (existingPill) existingPill.remove();
+            return;
+        }
         const isMegaPage = window.location.href.includes('/file/') || window.location.href.includes('/folder/');
-        if (!isMegaPage) return;
+        if (!isMegaPage || document.getElementById('sfx-fetchrr-pill')) return;
 
         GM_addStyle(`
             #sfx-fetchrr-pill {
@@ -6359,7 +6368,7 @@
         `;
 
         const appendPill = () => {
-            if (!document.body || document.getElementById('sfx-fetchrr-pill')) return;
+            if (!getSetting('sfx-mega-fetchrr-enabled', true) || !document.body || document.getElementById('sfx-fetchrr-pill')) return;
             document.body.appendChild(pill);
             requestAnimationFrame(() => requestAnimationFrame(() => pill.classList.add('sfx-pill-visible')));
         };
@@ -6384,6 +6393,7 @@
         let textNode;
         while ((textNode = walker.nextNode())) {
             if (textNode.parentNode && textNode.parentNode.tagName === 'A') continue;
+            linkRegex.lastIndex = 0;
             if (linkRegex.test(textNode.nodeValue)) {
                 nodesToReplace.push(textNode);
             }
@@ -6758,7 +6768,7 @@
                 // Quality-wise copy options enabled when copy options setting is active
                 const allowCopy = isEnhancedEnabled && sectionUrls.length > 0;
                 if (allowCopy) {
-                    const copySectionLabel = section.label && section.label !== 'General' ? ` ${section.label}` : '';
+                    const copySectionLabel = section.label && section.label !== 'General' ? ` ${escapeHtml(section.label)}` : '';
                     const copyAllQualitiesHtml = totalQualitySections > 1 ? `
                                 <div class="sfx-dropdown-divider"></div>
                                 <button class="sfx-dropdown-item sfx-copy-all-qualities-item">
@@ -6773,7 +6783,7 @@
                             </button>
                             <div class="sfx-copy-dropdown-menu">
                                 <button class="sfx-dropdown-item sfx-copy-all-item">
-                                   <span>Copy ${section.label !== 'General' ? section.label : 'All'} Links (${sectionUrls.length})</span>
+                                   <span>Copy ${section.label !== 'General' ? escapeHtml(section.label) : 'All'} Links (${sectionUrls.length})</span>
                                 </button>
                                 <div class="sfx-dropdown-divider"></div>
                                 <button class="sfx-dropdown-item sfx-custom-select-item">
@@ -6803,12 +6813,12 @@
                 const epCountText = sectionUrls.length > 0 ? `${sectionUrls.length} Ep${sectionUrls.length !== 1 ? 's' : ''}` : '';
                 const sizeBadgeHtml = displaySize ? `
                     <span class="sfx-quality-dot"></span>
-                    <span class="sfx-quality-size">${displaySize}</span>
+                    <span class="sfx-quality-size">${escapeHtml(displaySize)}</span>
                 ` : '';
 
                 header.innerHTML = `
                     <div class="sfx-quality-info">
-                        <span class="sfx-quality-badge">${section.label}</span>
+                        <span class="sfx-quality-badge">${escapeHtml(section.label)}</span>
                         ${epCountText ? `<span class="sfx-quality-meta">${epCountText}</span>` : ''}
                         ${sizeBadgeHtml}
                     </div>
@@ -7610,18 +7620,6 @@
                 if (origTable) origTable.style.display = '';
             };
 
-            const cancelActiveSelection = () => {
-                document.querySelectorAll('.sfx-checkbox-header-col, .sfx-checkbox-col').forEach(el => el.remove());
-                const island = document.getElementById('sfx-island-wrap');
-                if (island) {
-                    const actions = island.querySelector('.sfx-island-selection-actions');
-                    if (actions) actions.remove();
-                    if (island.className.includes('sfx-progress-mode') && island.querySelector('#sfx-island-label').textContent.startsWith('Selected:')) {
-                        hideProgressIsland(island);
-                    }
-                }
-            };
-
             const selectCustomForGroup = (table, groupRows, labelText) => {
                 cancelActiveSelection();
 
@@ -8167,13 +8165,15 @@
 
                     card.innerHTML = `
                         <div class="sfx-bh-card-header">
-                            <span class="sfx-bh-file-title">${fileName}</span>
-                            <span class="sfx-bh-file-size">${fileSize}</span>
+                            <span class="sfx-bh-file-title"></span>
+                            <span class="sfx-bh-file-size"></span>
                         </div>
                         ${serversHtml}
                         ${footerHtml}
                     `;
 
+                    card.querySelector('.sfx-bh-file-title').textContent = fileName;
+                    card.querySelector('.sfx-bh-file-size').textContent = fileSize;
                     downloadRow.parentNode.insertBefore(card, downloadRow);
 
                     card.querySelector('#sfx-s1-dl').addEventListener('click', function(e) {
@@ -9062,6 +9062,15 @@
                     <!-- SECTION: BUZZHEAVIER OPTIONS -->
                     <div class="sfx-settings-section-title">BuzzHeavier Options</div>
                     <div class="sfx-settings-group">
+                        <div class="sfx-settings-select-row">
+                            <span class="sfx-select-label">BuzzHeavier Download Style</span>
+                            <select id="sfx-select-buzzheavier-download-style">
+                                <option value="tab">New Tab</option>
+                                <option value="popup">Popup Window</option>
+                                <option value="self">Same Page</option>
+                            </select>
+                        </div>
+                        <div class="sfx-settings-row-divider"></div>
                         <div class="sfx-switch-row">
                             <span class="sfx-switch-label">BuzzHeavier Link Conversion</span>
                             <label class="sfx-switch">
@@ -9284,6 +9293,7 @@
         let tmdbModalEl = null;
         let activeTmdbCopyText = '';
         let currentMediaData = null;
+        let mediaRenderGeneration = 0;
         let currentPersonData = null;
         const tmdbNavStack = [];
         let activeTmdbIsPerson = false;
@@ -9304,12 +9314,6 @@
             'the penthouse': 'The Penthouse: War in Life',
             'penthouse': 'The Penthouse: War in Life'
         };
-
-        const escapeHtml = str => String(str || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
 
         function stripPunct(s) {
             return (s || '').toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').trim();
@@ -10156,7 +10160,12 @@
             modalWrap.classList.remove('sfx-header-scrolled');
         }
 
+        function setBadgeVisible(el, visible) {
+            if (el) el.style.display = visible ? '' : 'none';
+        }
+
         function resetMediaState(modalWrap) {
+            mediaRenderGeneration++;
             if (!modalWrap) return;
 
             // Immediately clear hero card backdrop to prevent flashing previous drama
@@ -10206,15 +10215,22 @@
                 taglineEl.style.display = 'none';
             }
 
-            // Clear ratings
+            // Hide ratings until fresh scores arrive for this render.
             const userScoreVal = modalWrap.querySelector('#sfx-user-score-val');
             if (userScoreVal) userScoreVal.textContent = '--';
-            const userScoreRing = modalWrap.querySelector('#sfx-user-score-ring');
-            if (userScoreRing) userScoreRing.setAttribute('stroke-dasharray', '0 100');
-            const rtVal = modalWrap.querySelector('#sfx-rt-val');
-            if (rtVal) rtVal.textContent = '--';
-            const imdbVal = modalWrap.querySelector('#sfx-imdb-val');
-            if (imdbVal) imdbVal.textContent = '--';
+            const userScoreBar = modalWrap.querySelector('#sfx-user-score-bar');
+            if (userScoreBar) userScoreBar.setAttribute('stroke-dasharray', '0, 100');
+            const rtScore = modalWrap.querySelector('#sfx-tmdb-rt-score');
+            if (rtScore) rtScore.textContent = '--';
+            const rtSub = modalWrap.querySelector('#sfx-tmdb-rt-subval');
+            if (rtSub) {
+                rtSub.textContent = '';
+                rtSub.style.display = 'none';
+            }
+            const imdbScore = modalWrap.querySelector('#sfx-tmdb-imdb-score');
+            if (imdbScore) imdbScore.textContent = '--';
+            ['#sfx-tmdb-tmdb-card', '#sfx-tmdb-rt-card', '#sfx-tmdb-imdb-card']
+                .forEach(sel => setBadgeVisible(modalWrap.querySelector(sel), false));
 
             // Clear trailer button
             const playTrailerBtn = modalWrap.querySelector('#sfx-play-trailer-btn');
@@ -10241,7 +10257,7 @@
             if (seasonsSection) seasonsSection.style.display = 'none';
             const gallery = modalWrap.querySelector('#sfx-tmdb-gallery');
             if (gallery) gallery.innerHTML = '';
-            const galleryContainer = modalWrap.querySelector('#sfx-tmdb-gallery-container');
+            const galleryContainer = modalWrap.querySelector('#sfx-tmdb-images-section');
             if (galleryContainer) galleryContainer.style.display = 'none';
             const episodesSection = modalWrap.querySelector('#sfx-tmdb-episodes-section');
             if (episodesSection) episodesSection.style.display = 'none';
@@ -11685,11 +11701,13 @@
 
             stopTmdbMedia();
             resetMediaState(tmdbModalEl);
+            const closingGeneration = mediaRenderGeneration;
 
             tmdbModalEl.classList.add('sfx-closing');
             window.removeEventListener('keydown', onTmdbKeydown);
 
             setTimeout(() => {
+                if (mediaRenderGeneration !== closingGeneration) return;
                 tmdbModalEl.classList.remove('sfx-open', 'sfx-closing', 'sfx-actor-mode', 'sfx-header-scrolled', 'sfx-loading');
                 const bioModal = tmdbModalEl.querySelector('#sfx-tmdb-bio-modal');
                 if (bioModal) bioModal.classList.remove('sfx-open');
@@ -11710,6 +11728,8 @@
         async function loadAndRenderPersonView(personId, personName) {
             const modalWrap = createTmdbModal();
             stopTmdbMedia();
+            mediaRenderGeneration++;
+            const loadGeneration = mediaRenderGeneration;
 
             // Push current media onto navigation stack if leaving media view
             if (!activeTmdbIsPerson && currentMediaData) {
@@ -11740,6 +11760,7 @@
 
             try {
                 const personData = await fetchTmdbPerson(personId);
+                if (mediaRenderGeneration !== loadGeneration) return;
                 if (!personData) {
                     loadingEl.style.display = 'none';
                     modalWrap.classList.remove('sfx-loading');
@@ -11748,6 +11769,7 @@
                 }
                 renderPersonView(personData, false);
             } catch (err) {
+                if (mediaRenderGeneration !== loadGeneration) return;
                 console.error('TMDB Person profile error:', err);
                 loadingEl.style.display = 'none';
                 modalWrap.classList.remove('sfx-loading');
@@ -11758,6 +11780,7 @@
         function renderPersonView(personData, pushToStack = false) {
             const modalWrap = createTmdbModal();
             stopTmdbMedia();
+            mediaRenderGeneration++;
 
             if (pushToStack) {
                 if (!activeTmdbIsPerson && currentMediaData) {
@@ -11981,6 +12004,7 @@
 
             resetTmdbModalScroll(modalWrap);
             resetMediaState(modalWrap);
+            const loadGeneration = mediaRenderGeneration;
             const loadingEl = modalWrap.querySelector('#sfx-tmdb-loading');
             const loadingTextEl = modalWrap.querySelector('#sfx-tmdb-loading-text');
             const contentEl = modalWrap.querySelector('#sfx-tmdb-content');
@@ -11997,6 +12021,7 @@
 
             try {
                 const mediaData = await fetchTmdbMediaById(mediaId, mediaType);
+                if (mediaRenderGeneration !== loadGeneration) return;
                 if (!mediaData) {
                     loadingEl.style.display = 'none';
                     modalWrap.classList.remove('sfx-loading');
@@ -12005,6 +12030,7 @@
                 }
                 renderMediaView(mediaData, false);
             } catch (err) {
+                if (mediaRenderGeneration !== loadGeneration) return;
                 console.error('TMDB load media error:', err);
                 loadingEl.style.display = 'none';
                 modalWrap.classList.remove('sfx-loading');
@@ -12027,7 +12053,9 @@
 
             activeTmdbIsPerson = false;
             currentMediaData = data;
-            const renderId = data.id;
+            const renderGeneration = mediaRenderGeneration;
+            const isCurrent = () => mediaRenderGeneration === renderGeneration &&
+                !activeTmdbIsPerson && currentMediaData === data;
             modalWrap.classList.remove('sfx-actor-mode', 'sfx-header-scrolled');
             updateTmdbBackBtn();
 
@@ -12058,7 +12086,7 @@
                     const thumbImg = new Image();
                     const thumbUrl = `https://image.tmdb.org/t/p/w92${data.poster_path}`;
                     thumbImg.onload = () => {
-                        if (currentMediaData && currentMediaData.id === renderId) {
+                        if (isCurrent()) {
                             headerMediaThumb.innerHTML = `<img src="${thumbUrl}" alt="${escapeHtml(title)}" />`;
                         }
                     };
@@ -12099,7 +12127,7 @@
                     const bgUrl = `https://image.tmdb.org/t/p/w1280${backdropPath}`;
                     const bgPreload = new Image();
                     bgPreload.onload = () => {
-                        if (currentMediaData && currentMediaData.id === renderId) {
+                        if (isCurrent()) {
                             heroBg.style.backgroundImage = `url("${bgUrl}")`;
                         }
                     };
@@ -12110,7 +12138,7 @@
                     const bgUrl = `https://image.tmdb.org/t/p/w1280${backdropPath}`;
                     const bgPreload = new Image();
                     bgPreload.onload = () => {
-                        if (currentMediaData && currentMediaData.id === renderId) {
+                        if (isCurrent()) {
                             heroCard.style.backgroundImage = `url("${bgUrl}")`;
                         }
                     };
@@ -12126,7 +12154,7 @@
                     const posterUrl = `https://image.tmdb.org/t/p/w500${data.poster_path}`;
                     const pPreload = new Image();
                     pPreload.onload = () => {
-                        if (currentMediaData && currentMediaData.id === renderId) {
+                        if (isCurrent()) {
                             posterImg.src = posterUrl;
                             posterImg.alt = title;
                             posterImg.style.display = 'block';
@@ -12167,14 +12195,17 @@
                 metaLineEl.innerHTML = metaParts.map(p => `<span>${escapeHtml(p)}</span>`).join('<span class="sfx-meta-bullet">·</span>');
             }
 
-            // 2. TMDB User Score Circular Progress Ring
+            // 2. TMDB User Score (hidden when TMDB has no score or votes)
             const userScoreBar = modalWrap.querySelector('#sfx-user-score-bar');
             const userScoreVal = modalWrap.querySelector('#sfx-user-score-val');
             const tmdbCard = modalWrap.querySelector('#sfx-tmdb-tmdb-card');
             if (tmdbCard) {
                 tmdbCard.href = `https://www.themoviedb.org/${data._mediaType || 'tv'}/${data.id}`;
             }
-            if (typeof data.vote_average === 'number' && data.vote_average > 0) {
+            const hasTmdbScore = Number.isFinite(data.vote_average) && data.vote_average > 0 &&
+                data.vote_average <= 10 && data.vote_count !== 0;
+            setBadgeVisible(tmdbCard, hasTmdbScore);
+            if (hasTmdbScore) {
                 const scorePercent = Math.round(data.vote_average * 10);
                 if (userScoreVal) {
                     userScoreVal.innerHTML = `${scorePercent}<span class="sfx-score-pct">%</span>`;
@@ -12188,12 +12219,6 @@
                         strokeColor = '#d2d531';
                     }
                     userScoreBar.style.stroke = strokeColor;
-                }
-            } else {
-                if (userScoreVal) userScoreVal.textContent = 'NR';
-                if (userScoreBar) {
-                    userScoreBar.setAttribute('stroke-dasharray', '0, 100');
-                    userScoreBar.style.stroke = 'rgba(255, 255, 255, 0.2)';
                 }
             }
 
@@ -12481,6 +12506,7 @@
                         }
                     }
 
+                    if (!isCurrent()) return;
                     if (!epList || epList.length === 0) {
                         if (episodesCountEl) episodesCountEl.textContent = '(0 Episodes)';
                         episodesListEl.innerHTML = '<div class="sfx-episodes-empty">No episode information available.</div>';
@@ -12700,51 +12726,35 @@
                 }
             }
 
-            if (rtScoreEl) rtScoreEl.textContent = '--';
+            setBadgeVisible(rtCard, false);
+            setBadgeVisible(imdbCard, false);
             if (rtSubvalEl) rtSubvalEl.style.display = 'none';
-            if (imdbScoreEl) imdbScoreEl.textContent = '--';
 
             fetchRottenTomatoesRating(searchCleanTitle, year, isTv, imdbId, extraRtData).then(rtInfo => {
-                if (rtInfo && (rtInfo.tomatometer || rtInfo.audience)) {
-                    if (rtInfo.tomatometer) {
-                        if (rtScoreEl) rtScoreEl.textContent = rtInfo.tomatometer;
-                    } else if (rtInfo.audience) {
-                        if (rtScoreEl) rtScoreEl.textContent = rtInfo.audience;
-                    }
-                    if (rtInfo.audience && rtInfo.tomatometer) {
-                        if (rtSubvalEl) {
-                            rtSubvalEl.textContent = `🍿 ${rtInfo.audience}`;
-                            rtSubvalEl.style.display = 'block';
-                        }
-                    }
-                    if (rtInfo.url && rtCard) {
-                        rtCard.href = rtInfo.url;
-                    }
-                } else {
-                    if (rtScoreEl) rtScoreEl.textContent = 'N/A';
-                    if (rtInfo && rtInfo.url && rtCard) {
-                        rtCard.href = rtInfo.url;
-                    }
+                if (!isCurrent() || !rtInfo) return;
+                const validPercent = score => /^\d{1,3}(?:\.\d+)?%$/.test(String(score)) && parseFloat(score) <= 100;
+                const critics = validPercent(rtInfo.tomatometer) ? rtInfo.tomatometer : null;
+                const audience = validPercent(rtInfo.audience) ? rtInfo.audience : null;
+                const main = critics || audience;
+                if (!main) return;
+                if (rtScoreEl) rtScoreEl.textContent = main;
+                if (rtSubvalEl && critics && audience) {
+                    rtSubvalEl.textContent = `🍿 ${audience}`;
+                    rtSubvalEl.style.display = 'block';
                 }
-            }).catch(() => {
-                if (rtScoreEl) rtScoreEl.textContent = 'N/A';
-            });
+                if (rtCard && rtInfo.url) rtCard.href = rtInfo.url;
+                setBadgeVisible(rtCard, true);
+            }).catch(() => {});
 
             if (imdbId) {
                 fetchImdbRating(imdbId).then(imdbInfo => {
-                    if (imdbInfo && imdbInfo.rating && imdbInfo.rating !== 'N/A') {
-                        if (imdbScoreEl) imdbScoreEl.textContent = imdbInfo.rating;
-                    } else {
-                        if (imdbScoreEl) imdbScoreEl.textContent = 'N/A';
-                    }
-                    if (imdbInfo && imdbInfo.url && imdbCard) {
-                        imdbCard.href = imdbInfo.url;
-                    }
-                }).catch(() => {
-                    if (imdbScoreEl) imdbScoreEl.textContent = 'N/A';
-                });
-            } else {
-                if (imdbScoreEl) imdbScoreEl.textContent = 'N/A';
+                    if (!isCurrent() || !imdbInfo) return;
+                    const rating = String(imdbInfo.rating ?? '').trim();
+                    if (!/^\d+(?:\.\d+)?$/.test(rating) || Number(rating) <= 0 || Number(rating) > 10) return;
+                    if (imdbScoreEl) imdbScoreEl.textContent = rating;
+                    if (imdbCard && imdbInfo.url) imdbCard.href = imdbInfo.url;
+                    setBadgeVisible(imdbCard, true);
+                }).catch(() => {});
             }
 
             resetTmdbModalScroll(modalWrap);
@@ -12764,6 +12774,7 @@
 
             // Clear previous media state (backdrops, posters, header thumbs, texts) immediately
             resetMediaState(modalWrap);
+            const loadGeneration = mediaRenderGeneration;
 
             // Lock body & html scroll
             document.body.style.overflow = 'hidden';
@@ -12810,6 +12821,7 @@
 
             try {
                 const data = await fetchTmdbDetails(dramaName);
+                if (mediaRenderGeneration !== loadGeneration) return;
                 if (!data) {
                     loadingEl.style.display = 'none';
                     modalWrap.classList.remove('sfx-loading');
@@ -12820,6 +12832,7 @@
                 renderMediaView(data, false);
 
             } catch (err) {
+                if (mediaRenderGeneration !== loadGeneration) return;
                 console.error('TheMovieDB load error:', err);
                 loadingEl.style.display = 'none';
                 modalWrap.classList.remove('sfx-loading');

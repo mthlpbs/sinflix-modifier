@@ -2,7 +2,7 @@
 
 A premium userscript that elevates the SinFlix drama index and its associated download pages — featuring an Apple TV+ inspired **TheMovieDB media modal**, in-page search via **Dynamic Island**, multi-source ratings, intelligent multi-season MyDramaList matching, and automated quality-splitting for download hosts.
 
-**Author:** [mthlpbs](https://greasyfork.org/en/users/1490967-mthlpbs) · **License:** MIT · **Latest Version:** 26.09.22
+**Author:** [mthlpbs](https://greasyfork.org/en/users/1490967-mthlpbs) · **License:** MIT · **Latest Version:** 26.11.14
 
 ---
 
