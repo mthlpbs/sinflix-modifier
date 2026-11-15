@@ -27,7 +27,8 @@ const instrumented = source.replace(
 ).replace(/    if \(document.readyState === 'loading'\) \{[\s\S]*?\n    \}\n\}\)\(\);\s*$/, `
     window.sfxTest = { init, performSearch, clearHighlights, showMegaFetchrrPill,
         linkifyAndSetupAnchors, enhanceBuzzheavierContent, enhancePstMoeContent,
-        cancelActiveSelection, getSetting, setSetting };
+        cancelActiveSelection, getSetting, setSetting, resolveWithFallback,
+        setDirectLinkResolver(resolver) { fetchDirectLink = resolver; } };
 })();`);
 assert.notEqual(instrumented, source);
 
@@ -37,6 +38,9 @@ function boot(t, { url = 'https://rentry.co/sin-flix', html = '', settings = {},
     });
     t.after(() => dom.window.close());
     const w = dom.window;
+    // jsdom does not implement native dialog lifecycle; browser coverage verifies modality.
+    w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
     const values = new Map(Object.entries(settings));
     const errors = [];
     w.console.error = (...args) => errors.push(args.map(String).join(' '));
@@ -128,15 +132,16 @@ test('MEGA pill respects disabled, enabled, repeated and changed settings', t =>
     assert.equal(doc.getElementById('sfx-fetchrr-pill'), null);
 });
 
-test('BuzzHeavier download style loads and persists all supported choices', t => {
-    const { doc, w, values } = boot(t, { settings: { 'sfx-buzzheavier-download-style': 'popup' } });
-    const select = doc.getElementById('sfx-select-buzzheavier-download-style');
+test('the main download style persists all choices and replaces the BuzzHeavier override', t => {
+    const { doc, w, values } = boot(t, { settings: { 'sfx-download-link-style': 'popup', 'sfx-buzzheavier-download-style': 'self' } });
+    const select = doc.getElementById('sfx-select-download-style');
+    assert.equal(doc.getElementById('sfx-select-buzzheavier-download-style'), null);
     assert.equal(select.value, 'popup');
     for (const value of ['self', 'tab', 'popup']) {
         select.value = value;
         select.dispatchEvent(new w.Event('change'));
-        assert.equal(values.get('sfx-buzzheavier-download-style'), value);
-        assert.equal(w.localStorage.getItem('sfx-buzzheavier-download-style'), JSON.stringify(value));
+        assert.equal(values.get('sfx-download-link-style'), value);
+        assert.equal(w.localStorage.getItem('sfx-download-link-style'), JSON.stringify(value));
     }
     for (const [id, key] of [
         ['split', 'sfx-bh-quality-split'], ['copy-all', 'sfx-bh-copy-all'], ['custom-select', 'sfx-bh-custom-select']
@@ -146,6 +151,52 @@ test('BuzzHeavier download style loads and persists all supported choices', t =>
         toggle.dispatchEvent(new w.Event('change'));
         assert.equal(values.get(key), false);
     }
+});
+
+test('existing, generated and dynamically inserted download links read the current main style on click', t => {
+    const { doc, w, api } = boot(t, { html: '<div class="entry-text"><article><p>Drama [720p] (8ep) - <a id="existing" href="https://x.gd/test" target="_blank">PrivateBin</a> a1b2c3d4e5f6</p><div class="admonition"><a id="info" href="https://example.com">Help</a></div></article></div>', settings: { 'sfx-download-link-style': 'popup' } });
+    const opened = [];
+    w.open = (url, target, features) => { opened.push({ url, target, features }); return {}; };
+    doc.querySelector('#existing').click();
+    assert.equal(opened.at(-1).url, 'https://x.gd/test');
+    assert(opened.at(-1).features.includes('popup=yes'));
+    api.setSetting('sfx-download-link-style', 'tab');
+    doc.querySelector('a[href*="buzzheavier"]').click();
+    assert.equal(opened.at(-1).url, 'https://buzzheavier.com/a1b2c3d4e5f6');
+    assert.equal(opened.at(-1).features, 'noopener,noreferrer');
+    api.setSetting('sfx-download-link-style', 'popup');
+    const late = doc.createElement('a');
+    late.href = 'https://mega.nz/file/late'; late.textContent = 'MEGA';
+    doc.querySelector('article p').append(late);
+    late.click();
+    assert.equal(opened.at(-1).url, late.href);
+    assert(opened.at(-1).features.includes('popup=yes'));
+    const before = opened.length;
+    late.addEventListener('click', e => e.preventDefault());
+    late.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+    doc.querySelector('#info').addEventListener('click', e => e.preventDefault());
+    doc.querySelector('#info').click();
+    assert.equal(opened.length, before, 'Modified clicks and informational links keep native handling');
+});
+
+test('BuzzHeavier reserves a popup before resolving and follows the main preference', t => {
+    const { w, api } = boot(t, { settings: { 'sfx-download-link-style': 'popup', 'sfx-buzzheavier-download-style': 'tab' } });
+    let callback;
+    api.setDirectLinkResolver((url, server, resolved) => { callback = resolved; });
+    const opened = [];
+    w.open = (url, target, features) => { const popup = { url, target, features, closed: false, location: { href: url } }; opened.push(popup); return popup; };
+    api.resolveWithFallback('https://buzzheavier.com/a1b2c3d4e5f6', 0, 'dl');
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0].url, 'about:blank', 'Popup opens during activation, before asynchronous resolution');
+    callback('https://download.example/episode.mkv');
+    assert.equal(opened[0].location.href, 'https://download.example/episode.mkv');
+    assert.equal(opened.length, 1, 'Resolution reuses the popup');
+    api.setSetting('sfx-download-link-style', 'tab');
+    const tabs = [];
+    w.GM_openInTab = url => tabs.push(url);
+    api.resolveWithFallback('https://buzzheavier.com/a1b2c3d4e5f6', 0, 'dl');
+    callback('https://download.example/second.mkv');
+    assert.deepEqual(tabs, ['https://download.example/second.mkv']);
 });
 
 test('BuzzHeavier filenames and sizes render as literal text', t => {
@@ -305,7 +356,7 @@ test('closing then reopening ignores both an old detail response and the old clo
     await new Promise(resolve => setTimeout(resolve, 320));
     assert.equal(doc.getElementById('sfx-media-hero-title').textContent, 'Latest');
     assert(api.createTmdbModal().classList.contains('sfx-open'));
-    assert.equal(doc.body.style.overflow, 'hidden');
+    assert.equal(api.createTmdbModal().open, true, 'Reopened native dialog remains modal');
 });
 
 test('media and person loads cannot replace a newer rendered title', async t => {

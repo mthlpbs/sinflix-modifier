@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SinFlix Modifier
 // @namespace    https://greasyfork.org/en/users/1490967-asurpbs
-// @version      26.11.14
+// @version      26.11.15
 // @description  Enhances SinFlix pages with Google & MyDramaList search icons, BuzzHeavier ID auto-linking, back-to-top button, inline search, customizable section ordering, and a SinFlix chat button. On BuzzHeavier folder pages: auto-splits episodes by quality (1080p/720p/540p etc.) into separate tables sorted highest-to-lowest. On pst.moe, p.darklab.sh & 0g.gg: clickable links, same-tab opening, and copy-all-links per resolution. On Transfer.it: direct download links, PotPlayer stream integration, and batch copy utilities powered by Dynamic Island. On mega.nz file/folder pages: Dynamic Island pill that opens Fetchrr.io with the link pre-filled. On fetchrr.io: auto-fills the mega link and clicks Parse.
 // @license      MIT
 // @author       asurpbs
@@ -860,141 +860,57 @@
         .sfx-drama-title {
             cursor: pointer;
             color: #ffffff;
-            border-bottom: 1px dashed rgba(255, 255, 255, 0.35);
-            transition: color 0.2s, border-bottom-color 0.2s, text-shadow 0.2s;
+            border-bottom: 0;
+            text-decoration: none;
+            transition: color 0.2s, text-shadow 0.2s;
         }
         .sfx-drama-title:hover {
             color: #30d158;
-            border-bottom-color: #30d158;
             text-shadow: 0 0 8px rgba(48, 209, 88, 0.4);
         }
 
-        /* --- Minimal Single Popover Menu --- */
+        /* Title actions share the media popup's slate surface and rounded controls. */
         #sfx-popover-menu {
-            position: absolute;
-            z-index: 10001;
-            display: none;
-            flex-direction: column;
-            width: 224px;
-            background: rgba(18, 18, 24, 0.92);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 13px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
-            backdrop-filter: blur(24px) saturate(190%);
-            -webkit-backdrop-filter: blur(24px) saturate(190%);
-            padding: 7px 9px;
-            box-sizing: border-box;
-            opacity: 0;
-            transform: scale(0.95);
-            transform-origin: top center;
-            transition: opacity 0.15s ease, transform 0.15s ease;
+            position: fixed; inset: auto; margin: 0; z-index: 20010; display: none; flex-direction: column; gap: 10px;
+            box-sizing: border-box; width: min(264px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+            padding: 12px; border: 1px solid #ffffff28; border-radius: 18px; background: #2b3340; color: #f7f9fc;
+            box-shadow: 0 16px 48px #0004; color-scheme: dark; text-align: left;
+            font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         }
-        #sfx-popover-menu.sfx-show {
-            display: flex;
-            opacity: 1;
-            transform: scale(1);
+        #sfx-popover-menu.sfx-show { display: flex; }
+        #sfx-popover-menu[popover]:not(:popover-open) { display: none; }
+        #sfx-popover-menu *, #sfx-popover-menu *::before { box-sizing: border-box; }
+        #sfx-popover-menu .sfx-popover-header { display: flex; align-items: center; gap: 8px; }
+        #sfx-popover-menu .sfx-popover-title { margin: 0; flex: 1; min-width: 0; color: #f7f9fc; font-size: 15px; font-weight: 650; line-height: 1.3; letter-spacing: -.15px; overflow-wrap: anywhere; }
+        #sfx-popover-menu button { appearance: none; margin: 0; cursor: pointer; font: inherit; color: inherit; }
+        #sfx-popover-menu .sfx-popover-close { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 4px; border: 1px solid #ffffff28; border-radius: 50%; background: #ffffff0c; }
+        #sfx-popover-menu .sfx-popover-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+        #sfx-popover-menu .sfx-popover-search-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        #sfx-popover-menu .sfx-popover-search-label { color: #c5ced9; font-size: 12px; font-weight: 500; }
+        #sfx-popover-menu .sfx-popover-icons { display: flex; gap: 6px; }
+        #sfx-popover-menu .sfx-popover-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 6px; border: 1px solid #ffffff28; border-radius: 50%; background: #ffffff09; }
+        #sfx-popover-menu .sfx-popover-icon-btn span, #sfx-popover-menu #sfx-popover-copy span { display: none; }
+        #sfx-popover-menu .sfx-popover-icon-btn svg { flex: 0 0 18px; width: 18px; height: 18px; }
+        #sfx-popover-menu .sfx-popover-copy-actions { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid #ffffff18; }
+        #sfx-popover-menu .sfx-popover-copy-btn { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid #ffffff28; border-radius: 20px; background: #ffffff08; font-size: 12px; font-weight: 550; }
+        #sfx-popover-menu #sfx-popover-copy { flex: 0 0 36px; padding: 7px; }
+        #sfx-popover-menu #sfx-popover-mdl-copy { background: #b8d8ed; color: #182633; border-color: #b8d8ed; }
+        #sfx-popover-menu .sfx-popover-copy-btn svg { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+        #sfx-popover-menu button:focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
+        #sfx-popover-menu button[aria-disabled="true"] { cursor: progress; opacity: .7; }
+        #sfx-popover-menu .sfx-popover-status { margin: -4px 0 0; color: #c5ced9; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+        #sfx-popover-menu .sfx-popover-status:empty { margin-top: -10px; }
+        #sfx-popover-menu .sfx-popover-status[data-tone="success"] { color: #92e8b9; }
+        #sfx-popover-menu .sfx-popover-status[data-tone="error"] { color: #ffd0b0; }
+        @media (hover: hover) {
+            #sfx-popover-menu button:hover { background: #ffffff18; }
+            #sfx-popover-menu #sfx-popover-mdl-copy:hover { background: #cce5f5; }
         }
-        .sfx-popover-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 6px;
-            min-height: 22px;
-        }
-        .sfx-popover-title {
-            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-            font-size: 11.5px;
-            font-weight: 600;
-            color: rgba(255, 255, 255, 0.95);
-            letter-spacing: 0.2px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            flex: 1;
-            padding-left: 2px;
-        }
-        .sfx-popover-copy-btn {
-            background: transparent !important;
-            border: none !important;
-            outline: none !important;
-            box-shadow: none !important;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 22px;
-            height: 22px;
-            border-radius: 5px;
-            color: rgba(255, 255, 255, 0.65);
-            flex-shrink: 0;
-            padding: 0;
-            transition: background 0.18s, color 0.18s, transform 0.15s;
-        }
-        .sfx-popover-copy-btn:hover {
-            background: rgba(255, 255, 255, 0.12) !important;
-            color: #ffffff;
-        }
-        .sfx-popover-copy-btn:active {
-            transform: scale(0.92);
-        }
-        .sfx-popover-copy-btn svg {
-            width: 13px;
-            height: 13px;
-            fill: currentColor;
-            flex-shrink: 0;
-        }
-        .sfx-popover-divider {
-            height: 1px;
-            background: rgba(255, 255, 255, 0.09);
-            margin: 5px 0 6px 0;
-        }
-        .sfx-popover-search-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            padding: 1px 2px;
-        }
-        .sfx-popover-search-label {
-            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-            font-size: 11.5px;
-            font-weight: 500;
-            color: rgba(255, 255, 255, 0.55);
-            white-space: nowrap;
-        }
-        .sfx-popover-icons {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .sfx-popover-icon-btn {
-            background: rgba(255, 255, 255, 0.06) !important;
-            border: 1px solid rgba(255, 255, 255, 0.1) !important;
-            outline: none !important;
-            box-shadow: none !important;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 26px;
-            height: 26px;
-            border-radius: 7px;
-            padding: 0;
-            transition: background 0.18s, border-color 0.18s, transform 0.15s, box-shadow 0.18s;
-        }
-        .sfx-popover-icon-btn:hover {
-            background: rgba(255, 255, 255, 0.14) !important;
-            border-color: rgba(255, 255, 255, 0.25) !important;
-            transform: translateY(-1px);
-            box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35) !important;
-        }
-        .sfx-popover-icon-btn:active {
-            transform: scale(0.94);
-        }
-        .sfx-popover-icon-btn svg {
-            width: 15px;
-            height: 15px;
-            flex-shrink: 0;
+        @media (pointer: coarse) {
+            #sfx-popover-menu .sfx-popover-close { flex-basis: 44px; width: 44px; height: 44px; }
+            #sfx-popover-menu .sfx-popover-icon-btn { width: 44px; height: 44px; }
+            #sfx-popover-menu .sfx-popover-copy-btn { min-height: 44px; }
+            #sfx-popover-menu #sfx-popover-copy { flex-basis: 44px; }
         }
 
         /* --- TheMovieDB Apple TV / Apple Music Glassmorphism Modal --- */
@@ -1005,8 +921,7 @@
             width: 100vw;
             height: 100vh;
             z-index: 20000;
-            display: block;
-            background: #08080c;
+            background: #222530;
             opacity: 0;
             pointer-events: none;
             transition: opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1052,15 +967,7 @@
             pointer-events: none;
             z-index: 2;
         }
-        /* In TV and Movie view, the backdrop only belongs inside .sfx-media-hero-card. Disable ambient background bleed. */
-        #sfx-tmdb-modal-backdrop:not(.sfx-actor-mode) .sfx-tmdb-ambient-bg,
-        #sfx-tmdb-modal-backdrop:not(.sfx-actor-mode) .sfx-tmdb-ambient-overlay {
-            display: none !important;
-            opacity: 0 !important;
-            visibility: hidden !important;
-        }
-
-        /* Dedicated Scroll Layer for fullscreen content */
+        /* Dedicated scroll layer for the complete media popup. */
         .sfx-tmdb-scroll-layer {
             position: absolute;
             top: 0;
@@ -1441,210 +1348,50 @@
             box-sizing: border-box;
         }
 
-        /* Upgraded Premium Loading Skeleton UI/UX */
-        .sfx-tmdb-loading {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            width: 100%;
-            padding: 0 0 40px 0;
-            box-sizing: border-box;
-            animation: sfxFadeIn 0.3s ease-out;
-        }
-        .sfx-skeleton-hero-card {
-            position: relative;
-            width: 100%;
-            background: rgba(20, 20, 26, 0.65);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 18px;
-            display: flex;
-            padding: 32px 36px;
-            gap: 32px;
-            box-sizing: border-box;
-            overflow: hidden;
-            box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
-        }
-        .sfx-skeleton-poster {
-            position: relative;
-            width: 220px;
-            height: 330px;
-            min-width: 220px;
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 14px;
-            overflow: hidden;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .sfx-skeleton-poster-icon {
-            opacity: 0.25;
-            transition: opacity 0.3s ease;
-        }
-        .sfx-skeleton-shimmer {
-            position: absolute;
-            top: 0;
-            left: -100%;
-            width: 250%;
-            height: 100%;
-            background: linear-gradient(
-                90deg,
-                transparent 0%,
-                rgba(255, 255, 255, 0.03) 30%,
-                rgba(255, 255, 255, 0.1) 50%,
-                rgba(255, 255, 255, 0.03) 70%,
-                transparent 100%
-            );
-            animation: sfxShimmerSweep 1.8s infinite cubic-bezier(0.4, 0, 0.2, 1);
-            pointer-events: none;
-        }
-        @keyframes sfxShimmerSweep {
-            0% { transform: translateX(0%); }
-            100% { transform: translateX(100%); }
-        }
-        .sfx-skeleton-body {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-            min-width: 0;
-        }
-        .sfx-skeleton-title-bar {
-            position: relative;
-            height: 34px;
-            width: 55%;
-            min-width: 180px;
-            background: rgba(255, 255, 255, 0.06);
-            border-radius: 8px;
-            overflow: hidden;
-        }
-        .sfx-skeleton-meta-bar {
-            position: relative;
-            height: 16px;
-            width: 38%;
-            min-width: 140px;
-            background: rgba(255, 255, 255, 0.04);
-            border-radius: 6px;
-            overflow: hidden;
-        }
-        .sfx-skeleton-scores-row {
-            display: flex;
-            align-items: center;
-            gap: 14px;
-            margin-top: 4px;
-        }
-        .sfx-skeleton-score-circle {
-            position: relative;
-            width: 44px;
-            height: 44px;
-            border-radius: 50%;
-            background: rgba(255, 255, 255, 0.05);
-            border: 2px solid rgba(255, 255, 255, 0.08);
-            overflow: hidden;
-            flex-shrink: 0;
-        }
-        .sfx-skeleton-score-pill {
-            position: relative;
-            width: 82px;
-            height: 34px;
-            border-radius: 12px;
-            background: rgba(255, 255, 255, 0.04);
-            overflow: hidden;
-            flex-shrink: 0;
-        }
-        .sfx-skeleton-trailer-pill {
-            position: relative;
-            width: 120px;
-            height: 38px;
-            border-radius: 9999px;
-            background: rgba(255, 255, 255, 0.06);
-            overflow: hidden;
-            flex-shrink: 0;
-        }
-        .sfx-skeleton-desc-lines {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            margin-top: 8px;
-        }
-        .sfx-skeleton-desc-line {
-            position: relative;
-            height: 14px;
-            background: rgba(255, 255, 255, 0.04);
-            border-radius: 6px;
-            overflow: hidden;
-        }
-        .sfx-skeleton-desc-line.full { width: 92%; }
-        .sfx-skeleton-desc-line.three-quarters { width: 78%; }
-        .sfx-skeleton-desc-line.half { width: 55%; }
 
-        .sfx-skeleton-status-row {
-            display: inline-flex;
-            align-items: center;
-            gap: 10px;
-            margin-top: auto;
-            padding-top: 14px;
-            color: rgba(255, 255, 255, 0.75);
-            font-size: 13px;
-            font-weight: 500;
-            letter-spacing: 0.2px;
-        }
-        .sfx-loading-pulse-ring {
-            position: relative;
-            width: 14px;
-            height: 14px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .sfx-loading-pulse-ring::before {
-            content: '';
-            position: absolute;
-            width: 100%;
-            height: 100%;
-            border-radius: 50%;
-            background: rgba(48, 209, 88, 0.35);
-            animation: sfxPulseCore 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
-        }
-        .sfx-loading-pulse-core {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #30d158;
-            box-shadow: 0 0 8px rgba(48, 209, 88, 0.7);
-        }
-        @keyframes sfxPulseCore {
-            0% { transform: scale(0.8); opacity: 0.8; }
-            70% { transform: scale(2.2); opacity: 0; }
-            100% { transform: scale(2.4); opacity: 0; }
-        }
-        @keyframes sfxFadeIn {
-            from { opacity: 0; transform: translateY(6px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        @media (max-width: 768px) {
-            .sfx-skeleton-hero-card {
-                flex-direction: column;
-                align-items: center;
-                padding: 20px;
-                gap: 20px;
-            }
-            .sfx-skeleton-poster {
-                width: 160px;
-                height: 240px;
-                min-width: 160px;
-            }
-            .sfx-skeleton-body {
-                align-items: center;
-                width: 100%;
-            }
-            .sfx-skeleton-title-bar { width: 80%; }
-            .sfx-skeleton-meta-bar { width: 60%; }
-            .sfx-skeleton-scores-row { justify-content: center; }
-            .sfx-skeleton-desc-lines { width: 100%; align-items: center; }
-            .sfx-skeleton-desc-line.full { width: 100%; }
-            .sfx-skeleton-desc-line.three-quarters { width: 85%; }
-            .sfx-skeleton-desc-line.half { width: 65%; }
+        /* Loading follows the same unboxed poster, actions, overview, and cast layout. */
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-loading { display: flex; flex-direction: column; align-items: stretch; width: 100%; padding: 0; box-sizing: border-box; }
+        #sfx-tmdb-modal-backdrop .sfx-load-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 26px 30px; width: 100%; animation: sfxLoadBreathe 1.8s ease-in-out infinite alternate; }
+        #sfx-tmdb-modal-backdrop .sfx-load-block { display: block; box-sizing: border-box; background: #ffffff12; border: 1px solid #ffffff0a; border-radius: 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-poster { aspect-ratio: 2 / 3; border-radius: 20px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-info { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px; min-width: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-load-title { width: 80%; height: 34px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-line { width: 100%; height: 13px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-meta { width: 65%; }
+        #sfx-tmdb-modal-backdrop .sfx-load-chips, #sfx-tmdb-modal-backdrop .sfx-load-ratings { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
+        #sfx-tmdb-modal-backdrop .sfx-load-chips i { width: 82px; height: 24px; border-radius: 24px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-ratings { margin-top: 8px; gap: 18px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-ratings i { width: 58px; height: 58px; border-radius: 50%; }
+        #sfx-tmdb-modal-backdrop .sfx-load-ratings i + i { width: 74px; height: 40px; align-self: center; border-radius: 10px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-actions i { width: 120px; height: 46px; border-radius: 32px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-actions i:first-child { width: 58px; height: 58px; border-radius: 50%; }
+        #sfx-tmdb-modal-backdrop .sfx-load-overview { grid-column: 1 / -1; display: grid; gap: 14px; min-width: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-load-heading { width: 140px; height: 24px; margin-bottom: 4px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-overview i:last-child { width: 72%; }
+        #sfx-tmdb-modal-backdrop .sfx-load-cast { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, minmax(0, 88px)); gap: 18px; margin-top: 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-cast i { aspect-ratio: 1; border-radius: 22px; }
+        #sfx-tmdb-modal-backdrop .sfx-load-status { margin: 22px 0 0; color: #d0d3df; font-size: 13px; line-height: 1.5; }
+        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-layout { grid-template-columns: 140px minmax(0, 1fr); }
+        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-poster { width: 140px; aspect-ratio: 1; border-radius: 50%; grid-row: 1 / span 2; }
+        #sfx-tmdb-modal-backdrop[data-loading-view="person"] :is(.sfx-load-ratings, .sfx-load-actions, .sfx-load-chips) { display: none; }
+        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-overview { grid-column: 2; }
+        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-cast i { aspect-ratio: 2 / 3; }
+        @keyframes sfxLoadBreathe { from { opacity: .6; } to { opacity: 1; } }
+        @container sfx-view (max-width: 600px) {
+            #sfx-tmdb-modal-backdrop .sfx-load-layout { grid-template-columns: 104px minmax(0, 1fr); gap: 22px 18px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-info { gap: 12px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-title { width: 100%; height: 28px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-ratings { gap: 8px; margin-top: 0; }
+            #sfx-tmdb-modal-backdrop .sfx-load-ratings i, #sfx-tmdb-modal-backdrop .sfx-load-ratings i + i { width: 32px; height: 32px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-chips i { width: 48px; height: 18px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-actions { gap: 8px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-actions i { width: 104px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-actions i:first-child { width: 46px; height: 46px; }
+            #sfx-tmdb-modal-backdrop .sfx-load-cast { gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+            #sfx-tmdb-modal-backdrop .sfx-load-cast i:nth-child(n+5) { display: none; }
+            #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-layout { grid-template-columns: 88px minmax(0, 1fr); }
+            #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-poster { width: 88px; }
         }
 
         /* Content Area & Sections (Vertical Stack) */
@@ -1687,10 +1434,6 @@
             background-repeat: no-repeat;
             pointer-events: none;
             z-index: 0;
-        }
-        #sfx-tmdb-modal-backdrop.sfx-header-scrolled:not(.sfx-actor-mode) .sfx-media-hero-card {
-            opacity: 0.18;
-            transform: translateY(-8px);
         }
         .sfx-media-hero-overlay {
             position: absolute;
@@ -3425,10 +3168,6 @@
             box-sizing: border-box;
             transition: opacity 0.28s ease, transform 0.28s ease;
         }
-        #sfx-tmdb-modal-backdrop.sfx-actor-mode.sfx-header-scrolled .sfx-person-hero-card {
-            opacity: 0.15;
-            transform: translateY(-8px);
-        }
         .sfx-person-photo-wrap {
             flex-shrink: 0;
         }
@@ -3457,6 +3196,7 @@
             letter-spacing: -0.4px;
             margin: 0;
             line-height: 1.15;
+            overflow-wrap: anywhere;
         }
         .sfx-person-meta-text {
             font-size: 13.5px;
@@ -3605,12 +3345,14 @@
 
         /* Filmography Credits Horizontal Scroller */
         .sfx-credit-scroll-container {
-            width: 100%;
+            width: calc(100% + 24px);
+            margin-inline: -12px;
             overflow-x: auto;
             overflow-y: hidden;
-            padding: 8px 2px 12px 2px;
+            padding: 12px 12px 24px;
             box-sizing: border-box;
             scroll-snap-type: x proximity;
+            scroll-padding-inline: 12px;
             -webkit-overflow-scrolling: touch;
         }
         .sfx-credit-scroll-container::-webkit-scrollbar {
@@ -3626,6 +3368,8 @@
         .sfx-credit-list {
             display: flex;
             gap: 16px;
+            width: max-content;
+            min-width: 100%;
         }
         .sfx-credit-card {
             min-width: 165px;
@@ -3646,6 +3390,7 @@
             position: relative;
             width: 100%;
             height: 248px;
+            box-sizing: border-box;
             border-radius: 14px;
             overflow: hidden;
             border: 1px solid rgba(255, 255, 255, 0.12);
@@ -4995,6 +4740,381 @@
             background: rgba(30, 144, 255, 0.9);
             border-color: rgba(30, 144, 255, 0.3);
         }
+
+        /* Complete media viewer in one floating, scrollable surface. */
+        #sfx-tmdb-modal-backdrop {
+            --sfx-view-surface: #2b3340;
+            color-scheme: dark;
+            inset: 0;
+            margin: auto;
+            width: min(1000px, calc(100vw - 40px));
+            height: min(960px, calc(100dvh - 40px));
+            max-width: none;
+            max-height: none;
+            border: 1px solid #ffffff29;
+            border-radius: 32px;
+            background: var(--sfx-view-surface);
+            box-shadow: 0 36px 120px #0009;
+            overscroll-behavior: contain;
+            container: sfx-view / inline-size;
+        }
+        #sfx-tmdb-modal-backdrop[open] { display: block; }
+        #sfx-tmdb-modal-backdrop::backdrop {
+            background: #10192355;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            overflow: hidden;
+            overscroll-behavior: contain;
+        }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-modal-card {
+            background-image: none;
+            isolation: isolate;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg {
+            inset: 0; width: 100%; height: 260px;
+            filter: none; transform: none;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg.sfx-active { opacity: .16; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-overlay {
+            height: 320px;
+            background: linear-gradient(180deg, #2b334040, var(--sfx-view-surface) 100%);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-layer { overflow-x: clip; scrollbar-width: thin; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-header {
+            position: relative; top: auto;
+            padding: max(20px, env(safe-area-inset-top)) 24px 12px;
+            min-height: 80px; gap: 12px; border: 0; background: transparent;
+            backdrop-filter: none; -webkit-backdrop-filter: none;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-header-actions { display: contents; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-title-group { flex: 1; min-width: 0; visibility: hidden; order: 0; }
+        #sfx-tmdb-modal-backdrop.sfx-actor-mode .sfx-tmdb-title-group { visibility: visible; }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-close { order: -2; }
+        #sfx-tmdb-modal-backdrop .sfx-view-more { order: 2; flex: 0 0 auto; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close) {
+            display: grid; place-items: center; width: 44px; height: 44px; min-width: 44px;
+            padding: 0; border: 1px solid #ffffff30; border-radius: 50%;
+            background: #ffffff1a; color: #fff; cursor: pointer; list-style: none;
+            transition: background .18s ease, border-color .18s ease;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-control::-webkit-details-marker { display: none; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close):hover { background: #ffffff30; border-color: #ffffff60; transform: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-control svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-tmdb-modal-backdrop :is(button, summary, a, [role="button"]):focus-visible,
+        .sfx-drama-title:focus-visible { outline: 3px solid #b7e2e9; outline-offset: 4px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu {
+            position: fixed; inset: auto; margin: 0; width: 190px; padding: 6px; z-index: 110;
+            background: #374252; border: 1px solid #ffffff30; border-radius: 16px; box-shadow: 0 12px 32px #0003;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu[hidden] { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu.sfx-menu-open { display: block; }
+        #sfx-tmdb-modal-backdrop.sfx-actor-mode #sfx-view-downloads { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu button { display: block; width: 100%; min-height: 44px; padding: 10px 14px; text-align: left; color: #fff; background: none; border: 0; border-radius: 10px; font: inherit; cursor: pointer; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu button:hover { background: #ffffff16; }
+        #sfx-tmdb-modal-backdrop .sfx-view-toast {
+            position: absolute; top: 22px; left: 50%; transform: translateX(-50%);
+            max-width: calc(100% - 200px); padding: 8px 16px; border: 1px solid #ffffff35;
+            border-radius: 24px; background: #30323edb; color: #fff; font-size: 13px; text-align: center;
+            pointer-events: none;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-toast:empty { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-toast[data-tone="success"]::before { content: '✓'; color: #48df90; margin-right: 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-divider { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-body { position: relative; z-index: 3; max-width: 1300px; padding: 28px 32px 36px; gap: 32px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-content { gap: 36px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-hero-card { border: 0; border-radius: 0; box-shadow: none; background: none; overflow: visible; opacity: 1; transform: none; }
+        #sfx-tmdb-modal-backdrop .sfx-media-hero-bg,
+        #sfx-tmdb-modal-backdrop .sfx-media-hero-overlay { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-media-hero-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px 30px; padding: 0; align-items: start; }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-wrap {
+            grid-column: 1; grid-row: 1 / span 3; width: 100%; height: auto; aspect-ratio: 2 / 3;
+            border-radius: 20px; border: 1px solid #ffffff35; background: linear-gradient(135deg, #ffffff18, #06161d88);
+            box-shadow: 0 18px 36px #0004; position: relative;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback { position: absolute; inset: 0; padding: 22px; color: #e3eef0; font-size: 24px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-img { position: relative; z-index: 1; }
+        #sfx-tmdb-modal-backdrop .sfx-media-details { display: contents; text-align: left; }
+        #sfx-tmdb-modal-backdrop .sfx-media-details > * { grid-column: 2; min-width: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-media-title-row { align-self: end; justify-content: flex-start; gap: 8px 12px; margin-top: 16px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-main-title { font-size: 30px; line-height: 1.14; letter-spacing: -.7px; text-wrap: balance; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-media-release-year { font-size: 28px; color: #b4b1bc; }
+        #sfx-tmdb-modal-backdrop .sfx-media-meta-line { font-size: 15px; font-weight: 400; line-height: 1.6; color: #ccd0d5; }
+        #sfx-tmdb-modal-backdrop .sfx-media-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-chips span { padding: 4px 11px; background: #ffffff1c; border-radius: 30px; font-size: 12px; font-weight: 600; }
+        #sfx-tmdb-modal-backdrop .sfx-media-scores-actions-row { align-self: start; flex-wrap: wrap; overflow: visible; gap: 14px 20px; padding: 4px 0 16px; }
+        #sfx-tmdb-modal-backdrop .sfx-hero-search-actions { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-circle { width: 58px; height: 58px; background: #11111666; box-shadow: none; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-svg { width: 58px; height: 58px; transform: none; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-val { font-size: 16px; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-val .sfx-score-pct { font-size: 12px; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-lbl { font-size: 12px; font-weight: 500; line-height: 1.5; }
+        #sfx-tmdb-modal-backdrop .sfx-hero-score-badge { gap: 9px; }
+        #sfx-tmdb-modal-backdrop .sfx-hero-score-val { font-size: 18px; }
+        #sfx-tmdb-modal-backdrop .sfx-rating-source { font-size: 11px; color: #c3c2cc; font-weight: 400; }
+        #sfx-tmdb-modal-backdrop .sfx-view-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-block: 6px 10px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-action {
+            display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 46px;
+            padding: 10px 18px; border-radius: 40px; border: 1px solid #ffffff32;
+            background: #ffffff1c; color: #fff; font: 600 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            cursor: pointer; text-decoration: none; transition: background .18s ease, border-color .18s ease;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-action:hover { background: #ffffff32; border-color: #ffffff60; }
+        #sfx-tmdb-modal-backdrop .sfx-view-action svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-tmdb-modal-backdrop .sfx-view-play { order: -1; width: 58px; height: 58px; padding: 0; border: 0; background: #fff; color: #111116; box-shadow: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-play:hover { background: #e6e6ed; transform: none; box-shadow: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-play svg { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-action:disabled { opacity: .45; cursor: wait; }
+        #sfx-tmdb-modal-backdrop .sfx-view-action[aria-disabled="true"] { opacity: .5; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-tmdb-trailer-modal-backdrop, .sfx-tmdb-bio-modal-backdrop, .sfx-tmdb-episode-modal-backdrop, .sfx-tmdb-image-modal-backdrop) { width: 100%; height: 100%; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-tmdb-trailer-modal-card, .sfx-tmdb-bio-modal-card, .sfx-tmdb-episode-modal-card) { max-width: calc(100% - 32px); max-height: calc(100% - 32px); }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-image-modal-card { max-width: calc(100% - 48px); max-height: calc(100% - 48px); }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-wrap,
+        #sfx-tmdb-modal-backdrop .sfx-media-crew { grid-column: 1 / -1; }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-wrap { gap: 12px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-heading { font-size: 22px; letter-spacing: -.3px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-text { font-size: 15px; line-height: 1.7; color: #c4c3cb; text-wrap: pretty; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-media-more-btn, .sfx-bio-more-btn) {
+            appearance: none; background: transparent !important; border: 0 !important;
+            box-shadow: none !important; border-radius: 0; padding: 0 0 0 4px;
+            text-transform: none; color: #fff; font: inherit; font-weight: 600; letter-spacing: 0;
+        }
+        #sfx-tmdb-modal-backdrop :is(.sfx-media-more-btn, .sfx-bio-more-btn):focus-visible { outline: none; text-decoration: underline; text-underline-offset: 3px; }
+        #sfx-tmdb-modal-backdrop .sfx-overview-full { display: none; }
+        #sfx-tmdb-modal-backdrop .sfx-media-crew { margin-top: 0; padding-top: 0; border: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-section-title { font-size: 23px; font-weight: 650; letter-spacing: -.4px; text-transform: none; color: #fff; opacity: 1; }
+        #sfx-tmdb-modal-backdrop .sfx-crew-member { flex-direction: row; align-items: baseline; gap: 9px; }
+        #sfx-tmdb-modal-backdrop .sfx-crew-name { font-size: 14px; }
+        #sfx-tmdb-modal-backdrop .sfx-crew-job { font-size: 14px; color: #aaa7b2; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-item { min-width: 92px; max-width: 92px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-photo { width: 88px; height: 88px; border-radius: 22px; border-width: 1px; box-shadow: none; background-image: linear-gradient(145deg, #ffffff10, #0008); }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-char { color: #a5a2ad; }
+        /* Clip the portrait at the wrapper so host-page image styles cannot square it off. */
+        #sfx-tmdb-modal-backdrop .sfx-person-photo-wrap {
+            position: relative; width: 140px; height: 140px; aspect-ratio: 1;
+            flex: 0 0 140px; border-radius: 50%; overflow: hidden;
+            border: 1px solid #ffffff38; box-sizing: border-box;
+            background: #ffffff0d; box-shadow: 0 10px 28px #0003;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-person-photo {
+            position: absolute; inset: 0; display: block;
+            width: 100%; height: 100%; min-width: 0; max-width: none;
+            border: 0; border-radius: 50%; box-shadow: none;
+            object-fit: cover; object-position: center 20%;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-person-avatar-fallback {
+            position: absolute; inset: 0; display: grid; place-items: center;
+            background: linear-gradient(145deg, #8cbbc333, #64618433);
+            color: #e4eaf3; font-size: 42px; font-weight: 600;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-details { margin: 0; border: 1px solid #ffffff14; border-radius: 22px; background: #ffffff0a; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details div { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); gap: 24px; padding: 16px 22px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details div + div { border-top: 1px solid #ffffff12; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details dt { color: #aaa7b2; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog {
+            position: fixed; inset: 0; margin: auto; padding: 0;
+            box-sizing: border-box;
+            width: min(640px, calc(100vw - 40px)); max-width: none;
+            height: fit-content; max-height: calc(100dvh - 48px); overflow: auto;
+            border: 1px solid #ffffff30; border-radius: 24px; background: #343e4d;
+            color: #f5f7fb; box-shadow: 0 20px 64px #0004; overscroll-behavior: contain;
+            font: 400 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog::backdrop {
+            background: #10192366; backdrop-filter: none; -webkit-backdrop-filter: none;
+            overflow: hidden; overscroll-behavior: contain;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-text-card { position: relative; padding: 28px; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-close { position: relative; top: auto; left: auto; width: 44px; height: 44px; margin-bottom: 18px; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-title { margin: 0 0 18px; font-size: 24px; line-height: 1.3; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-content { max-height: none; overflow: visible; padding: 0; font-size: 16px; line-height: 1.75; color: #e0e5ee; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-media-dialog {
+            position: fixed; inset: 0; margin: auto; padding: 0; box-sizing: border-box;
+            width: min(680px, calc(100vw - 32px)); max-width: none; height: fit-content;
+            max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain;
+            border: 1px solid #ffffff30; border-radius: 24px; background: #343e4d; color: #f5f7fb;
+            box-shadow: 0 20px 64px #0004; font: 400 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-media-dialog::backdrop { background: #10192366; overflow: hidden; overscroll-behavior: contain; }
+        #sfx-tmdb-modal-backdrop .sfx-media-close {
+            display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0;
+            border: 1px solid #ffffff40; border-radius: 50%; background: #354253ed; color: #fff; cursor: pointer;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-media-close svg { width: 20px; height: 20px; fill: currentColor; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-media-close { position: absolute; top: 16px; right: 16px; z-index: 2; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner { height: 240px; border-radius: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner-gradient { background: linear-gradient(0deg, #343e4d, transparent 50%); }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-scroll { overflow: visible; padding: 20px 26px 24px; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-pill { background: #ffffff12; border: 1px solid #ffffff20; color: #d5e7f4; text-transform: none; font-size: 12px; letter-spacing: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-title { font-size: 26px; line-height: 1.25; margin-block: 14px; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-meta-row { gap: 8px 18px; color: #ced6e3; flex-wrap: wrap; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-desc-heading { font-size: 18px; text-transform: none; letter-spacing: 0; color: #fff; margin-block: 22px 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-desc { font-size: 15px; line-height: 1.75; color: #e0e5ee; margin: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-footer { padding: 18px 26px; border-top: 1px solid #ffffff18; background: none; gap: 12px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-dialog button:disabled { cursor: default; }
+        #sfx-tmdb-modal-backdrop .sfx-image-dialog { width: min(900px, calc(100vw - 32px)); }
+        #sfx-tmdb-modal-backdrop .sfx-image-toolbar { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
+        #sfx-tmdb-modal-backdrop .sfx-image-toolbar h3 { margin: 0; font-size: 20px; color: #fff; }
+        #sfx-tmdb-modal-backdrop .sfx-image-counter { margin-left: auto; color: #cbd4e1; font-variant-numeric: tabular-nums; }
+        #sfx-tmdb-modal-backdrop .sfx-image-stage { padding: 0 16px; }
+        #sfx-tmdb-modal-backdrop .sfx-image-stage img { display: block; width: 100%; height: auto; max-height: calc(100dvh - 240px); object-fit: contain; border-radius: 14px; background: #232b37; }
+        #sfx-tmdb-modal-backdrop .sfx-image-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-gallery-container { border: 0; background: none; overflow: visible; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-gallery { padding: 4px 0 12px; gap: 14px; }
+        #sfx-tmdb-modal-backdrop .sfx-gallery-button { display: block; flex: 0 0 min(280px, 70vw); padding: 0; border: 0; border-radius: 16px; background: transparent; cursor: zoom-in; }
+        #sfx-tmdb-modal-backdrop .sfx-gallery-button img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px; box-sizing: border-box; border: 1px solid #ffffff24; }
+        #sfx-tmdb-modal-backdrop .sfx-download-summary { margin: -4px 0 18px; color: #cbd4e1; font-size: 14px; }
+        #sfx-tmdb-modal-backdrop .sfx-download-sources { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0; }
+        .entry-text article .sfx-listing-highlight { background: #a9cced30 !important; outline: 2px solid #a9cced; outline-offset: 3px; border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+        #sfx-tmdb-modal-backdrop .sfx-download-source { display: inline-flex; align-items: center; box-sizing: border-box; gap: 8px; min-height: 40px; padding: 8px 12px; border: 1px solid #ffffff28; border-radius: 10px; background: #ffffff08; color: #edf5fb; font-size: 13px; line-height: 1.4; text-decoration: none; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-download-source:hover { background: #ffffff18; border-color: #b8d8ed70; }
+        #sfx-tmdb-modal-backdrop .sfx-download-source svg { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+        @media (pointer: coarse) { #sfx-tmdb-modal-backdrop .sfx-download-source { min-height: 44px; } }
+        #sfx-tmdb-modal-backdrop .sfx-download-option { display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid #ffffff25; border-radius: 18px; background: #ffffff08; color: #fff; text-decoration: none; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option:hover { border-color: #afd8e180; background: #ffffff12; }
+        #sfx-tmdb-modal-backdrop .sfx-download-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 12px; background: #a9d8e118; color: #c4e8ee; font-size: 22px; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option strong { display: block; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option small { display: block; color: #bdcbdc; font-size: 12px; margin-top: 4px; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option .sfx-download-arrow { margin-left: auto; font-size: 20px; color: #c4e8ee; }
+        #sfx-tmdb-modal-backdrop .sfx-download-searches { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-sinflix-msg { margin: 0; padding: 16px 18px; background: #ffffff08; border: 1px dashed #ffffff30; border-radius: 16px; color: #d4dce8; font-size: 14px; }
+        @media (max-width: 600px) {
+            #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner { height: 180px; }
+            #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-scroll { padding: 18px; }
+            #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-footer { padding: 16px 18px; flex-wrap: wrap; }
+            #sfx-tmdb-modal-backdrop .sfx-image-footer .sfx-view-action { flex: 1 1 90px; font-size: 12px; padding: 10px; }
+        }
+        #sfx-tmdb-modal-backdrop :is(.sfx-tmdb-trailer-modal-backdrop, .sfx-tmdb-episode-modal-backdrop, .sfx-tmdb-image-modal-backdrop) {
+            background: #10192366; backdrop-filter: none; -webkit-backdrop-filter: none;
+        }
+        @container sfx-view (max-width: 600px) {
+            #sfx-tmdb-modal-backdrop .sfx-tmdb-header { padding-inline: 16px; gap: 8px; }
+            #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-body { padding: 18px 22px 32px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-hero-body { grid-template-columns: 104px minmax(0, 1fr); gap: 14px 18px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-poster-wrap { grid-row: 1 / span 2; border-radius: 14px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback { padding: 12px; font-size: 17px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-title-row { margin-top: 0; }
+            #sfx-tmdb-modal-backdrop .sfx-media-main-title { font-size: 24px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-release-year { font-size: 22px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-meta-line { font-size: 13px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-chips { gap: 5px; margin-top: 8px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-chips span { padding: 3px 8px; font-size: 11px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-scores-actions-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 0; gap: 10px; align-items: center; }
+            #sfx-tmdb-modal-backdrop :is(.sfx-user-score-wrap, .sfx-hero-score-badge) { flex-direction: column; justify-content: center; gap: 6px; text-align: center; padding-inline: 0; }
+            #sfx-tmdb-modal-backdrop .sfx-user-score-lbl { font-size: 11px; line-height: 1.3; }
+            #sfx-tmdb-modal-backdrop .sfx-rating-source { font-size: 10px; }
+            #sfx-tmdb-modal-backdrop .sfx-hero-score-details { gap: 2px; }
+            #sfx-tmdb-modal-backdrop .sfx-view-actions { gap: 8px; }
+            #sfx-tmdb-modal-backdrop .sfx-view-action { padding: 10px 13px; font-size: 13px; }
+            #sfx-tmdb-modal-backdrop .sfx-view-play { width: 46px; height: 46px; padding: 0; }
+            #sfx-tmdb-modal-backdrop .sfx-view-toast { top: 78px; max-width: calc(100% - 36px); width: max-content; }
+            #sfx-tmdb-modal-backdrop .sfx-view-details div { padding: 14px; gap: 12px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-crew { font-size: 13px; }
+            #sfx-tmdb-modal-backdrop .sfx-person-photo-wrap { width: 88px; height: 88px; flex-basis: 88px; }
+            #sfx-tmdb-modal-backdrop .sfx-person-avatar-fallback { font-size: 28px; }
+        }
+        @media (max-width: 600px) {
+            #sfx-tmdb-modal-backdrop { width: calc(100vw - 16px); height: calc(100dvh - 24px); border-radius: 24px; }
+        }
+        /* Small corner tools; settings live in their own Lumo-style dialog. */
+        #sfx-island-wrap.sfx-corner-controls {
+            top: max(18px, env(safe-area-inset-top)); left: auto; right: max(18px, env(safe-area-inset-right)); bottom: auto;
+            transform: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 0;
+            background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+            overflow: visible; cursor: default; transition: none; will-change: auto;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view { display: none !important; }
+        #sfx-corner-launcher { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
+        #sfx-corner-launcher > span { width: 12px; height: 12px; border: 1px solid #ffffff80; border-radius: 50%; background: #a8bdcf; box-shadow: 0 2px 10px #0004; }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions { position: absolute; right: 40px; top: -3px; display: flex; gap: 2px; padding: 3px; border: 1px solid #ffffff28; border-radius: 999px; background: #292d35; box-shadow: 0 6px 20px #0003; visibility: hidden; opacity: 0; pointer-events: none; }
+        #sfx-island-wrap.sfx-corner-controls:is(:hover, :focus-within, .sfx-tools-open) .sfx-corner-actions { visibility: visible; opacity: 1; pointer-events: auto; }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button {
+            display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; margin: 0; padding: 0;
+            border: 0; border-radius: 50%; color: #f0f2f5; background: transparent;
+            opacity: 1; transform: none; cursor: pointer; pointer-events: auto;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button:hover { background: #3b424e; }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions svg { width: 20px; height: 20px; fill: currentColor; }
+        .sfx-project-note-trigger { display: inline-grid; place-items: center; vertical-align: middle; width: 28px; height: 28px; margin: 0 0 0 6px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #ffb545; cursor: pointer; }
+        .sfx-project-note-trigger svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+        .sfx-project-note-trigger:focus-visible { outline: 2px solid #ffb545; outline-offset: 2px; }
+        .sfx-project-note { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 16px; border: 1px solid #ffb54555; border-radius: 12px; background: #30343b; color: #ffb545; box-shadow: 0 8px 28px #0004; font: 400 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: normal; overflow-wrap: anywhere; z-index: 30010; }
+        .sfx-project-note[data-sfx-fallback]:not(.sfx-note-open) { display: none; }
+        .sfx-project-note[data-sfx-fallback].sfx-note-open { display: block; }
+        @media (hover: hover) { .sfx-project-note-trigger:hover { background: #ffb54518; } }
+        @media (pointer: coarse) { .sfx-project-note-trigger { width: 44px; height: 44px; } }
+        #sfx-corner-launcher:focus-visible, #sfx-island-wrap.sfx-corner-controls button:focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
+        #sfx-settings-dialog {
+            position: fixed; inset: 0; margin: auto; width: min(1000px, calc(100vw - 40px)); height: min(740px, calc(100dvh - 40px));
+            max-width: none; max-height: none; padding: 0; border: 1px solid #ffffff24; border-radius: 22px;
+            background: #202124; color: #f0f2f5; box-shadow: 0 24px 80px #0006; overflow: hidden;
+            overscroll-behavior: contain; color-scheme: dark; user-select: text;
+            font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        }
+        #sfx-settings-dialog::backdrop { background: #080c1366; overflow: hidden; overscroll-behavior: contain; }
+        #sfx-settings-dialog *, #sfx-settings-dialog *::before { box-sizing: border-box; }
+        #sfx-settings-dialog [hidden] { display: none !important; }
+        #sfx-settings-dialog .sfx-settings-layout { display: grid; grid-template-columns: 238px minmax(0, 1fr); height: 100%; }
+        #sfx-settings-dialog .sfx-settings-sidebar { display: flex; flex-direction: column; min-width: 0; padding: 26px 14px; background: #17181a; }
+        #sfx-settings-dialog .sfx-settings-brand { display: flex; flex-direction: column; gap: 2px; padding: 0 14px 28px; }
+        #sfx-settings-dialog .sfx-settings-brand strong { font-size: 20px; font-weight: 650; }
+        #sfx-settings-dialog .sfx-settings-brand > span { color: #aeb3bd; font-size: 13px; }
+        #sfx-settings-dialog nav { display: flex; flex: 1; flex-direction: column; gap: 7px; }
+        #sfx-settings-dialog nav button:last-child { margin-top: auto; }
+        #sfx-settings-dialog nav button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 9px 12px; border: 0; border-radius: 12px; color: #bfc2ca; background: none; text-align: left; font: inherit; cursor: pointer; }
+        #sfx-settings-dialog nav button:hover { background: #ffffff08; color: #fff; }
+        #sfx-settings-dialog nav button[aria-current="page"] { background: #2c2e32; color: #fff; }
+        #sfx-settings-dialog .sfx-settings-nav-icon { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 8px; color: #fff; }
+        #sfx-settings-dialog .sfx-settings-nav-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-settings-dialog .sfx-settings-main { min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; padding: 56px 34px 36px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; background: #202124; }
+        #sfx-settings-dialog h2 { margin: 0 0 8px; font-size: 30px; line-height: 1.25; font-weight: 650; color: #f0f2f5; letter-spacing: -.5px; }
+        #sfx-settings-dialog .sfx-settings-intro { margin: 0 0 30px; color: #b4b8c2; line-height: 1.6; }
+        #sfx-settings-dialog h3 { margin: 28px 4px 10px; color: #b4b8c2; font: 500 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        #sfx-settings-dialog .sfx-settings-group { padding: 0; margin-bottom: 18px; background: #2a2c30; border: 0; border-radius: 18px; }
+        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { height: auto; min-height: 66px; padding: 16px 18px; gap: 20px; }
+        #sfx-settings-dialog :is(.sfx-switch-label, .sfx-select-label, .sfx-input-label) { color: #f0f2f5; font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        #sfx-settings-dialog .sfx-setting-copy { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+        #sfx-settings-dialog .sfx-setting-hint { color: #aeb3bd; font-size: 12px; line-height: 1.55; }
+        #sfx-settings-dialog .sfx-settings-row-divider { height: 1px; margin: 0 18px; background: #ffffff08; }
+        #sfx-settings-dialog .sfx-switch { width: 48px; height: 28px; flex: 0 0 48px; }
+        #sfx-settings-dialog .sfx-switch::after { content: ''; position: absolute; inset: -8px 0; }
+        #sfx-settings-dialog .sfx-slider { background: #53565c; border: 0; }
+        #sfx-settings-dialog .sfx-slider::before { width: 22px; height: 22px; left: 3px; bottom: 3px; }
+        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider { background: #28c767; }
+        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider::before { transform: translateX(20px); }
+        #sfx-settings-dialog .sfx-switch input:focus-visible + .sfx-slider { outline: 3px solid #a9cced; outline-offset: 3px; }
+        #sfx-settings-dialog select { width: 174px; max-width: 48%; min-width: 100px; height: 38px; flex-shrink: 0; color: #e7eaf1; background: #383b42; border-color: #ffffff1c; font-size: 13px; }
+        #sfx-settings-dialog .sfx-settings-input-row { flex-direction: column; align-items: stretch; gap: 8px; }
+        #sfx-settings-dialog .sfx-settings-input-row input { width: 100%; height: 42px; padding: 10px 12px; color: #fff; background: #202226; border-color: #ffffff24; font: inherit; }
+        #sfx-settings-dialog .sfx-settings-guide-card { background: none; padding: 16px 18px; }
+        #sfx-settings-dialog .sfx-settings-guide-title { text-transform: none; letter-spacing: 0; font-size: 13px; }
+        #sfx-settings-dialog .sfx-settings-guide-list { font-size: 12px; line-height: 1.8; color: #b8c0cf; }
+        #sfx-settings-dialog .sfx-settings-btn-row { padding: 6px 18px 16px; }
+        #sfx-settings-dialog #sfx-island-settings-close { position: absolute; top: 8px; right: 10px; display: grid; place-items: center; width: 44px; height: 44px; padding: 12px; border: 0; border-radius: 50%; color: #bfc2ca; background: transparent; opacity: 1; transform: none; cursor: pointer; }
+        #sfx-settings-dialog #sfx-island-settings-close:hover { background: #ffffff10; color: #fff; }
+        #sfx-settings-dialog #sfx-island-settings-close svg { width: 18px; height: 18px; fill: currentColor; }
+        #sfx-settings-dialog :is(button, a, input, select):focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
+        #sfx-settings-dialog .sfx-settings-about { padding: 20px; border-radius: 18px; background: #2a2c30; color: #c5cad3; line-height: 1.8; }
+        #sfx-settings-dialog .sfx-settings-about a { color: #a9cced; }
+        #sfx-corner-status { position: fixed; right: 20px; top: max(78px, calc(env(safe-area-inset-top) + 64px)); max-width: min(340px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid #ffffff28; border-radius: 14px; color: #f0f2f5; background: #292d35; font: 400 13px/1.5 "Segoe UI", sans-serif; z-index: 30000; }
+        #sfx-corner-status button { margin: 8px 4px 0 0; padding: 7px 12px; border: 1px solid #ffffff28; border-radius: 8px; background: #ffffff12; color: #fff; cursor: pointer; }
+        @media (max-width: 680px) {
+            #sfx-settings-dialog { width: calc(100vw - 20px); height: calc(100dvh - 24px); border-radius: 18px; }
+            #sfx-settings-dialog .sfx-settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+            #sfx-settings-dialog .sfx-settings-sidebar { padding: 14px 12px 10px; }
+            #sfx-settings-dialog .sfx-settings-brand { padding: 0 8px 14px; }
+            #sfx-settings-dialog nav { flex: none; flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+            #sfx-settings-dialog nav button:last-child { margin-top: 0; }
+            #sfx-settings-dialog nav button { width: auto; flex: 0 0 auto; min-height: 44px; padding: 7px 10px; font-size: 12px; }
+            #sfx-settings-dialog .sfx-settings-nav-icon { width: 24px; height: 24px; flex-basis: 24px; border-radius: 7px; }
+            #sfx-settings-dialog .sfx-settings-main { padding: 24px 16px 28px; }
+            #sfx-settings-dialog h2 { font-size: 26px; }
+            #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { padding: 14px; gap: 12px; }
+            #sfx-settings-dialog select { width: 120px; min-width: 90px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #sfx-tmdb-modal-backdrop, #sfx-tmdb-modal-backdrop *, #sfx-tmdb-modal-backdrop *::before { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+        }
     `;
 
     // Append styles instantly at document-start to prevent FOUC
@@ -5203,6 +5323,295 @@
         }
     }
 
+    function downloadHostLabel(href) {
+        try {
+            const host = new URL(href, location.href).hostname.replace(/^www\./i, '');
+            const parts = host.split('.');
+            if (parts.length < 2 || /^\d+(?:\.\d+){3}$/.test(host)) return host;
+            const suffix = parts.slice(-2).join('.');
+            const compoundSuffixes = new Set(['co.uk', 'com.au', 'co.in', 'co.nz', 'co.za', 'co.jp', 'com.br']);
+            const domainParts = compoundSuffixes.has(suffix) ? parts.slice(-3) : parts.slice(-2);
+            return domainParts[0].length <= 2 ? domainParts.join('.') : domainParts[0];
+        } catch (_) { return href; }
+    }
+
+    function getArticleSectionHeading(element) {
+        const article = element.closest('.entry-text article');
+        if (!article) return null;
+        while (element.parentElement !== article) element = element.parentElement;
+        for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+            if (sibling.matches('h1,h2,h3,h4,h5,h6')) return sibling;
+        }
+        return null;
+    }
+
+    function isDownloadListingLink(anchor, includeSideProjects = false) {
+        if (anchor.closest('.admonition, blockquote, .sfx-project-note, h1,h2,h3,h4,h5,h6')) return false;
+        const heading = getArticleSectionHeading(anchor);
+        if (!includeSideProjects && heading && /side\s*projects?/i.test(heading.textContent)) return false;
+        const row = anchor.closest('p,li,tr');
+        return !!row && (!!row.querySelector('.sfx-drama-title') || /\[[^\]]*\b(?:\d{3,4}p|4k)\b/i.test(row.textContent));
+    }
+
+    function refreshDownloadLinkLabels(root = document.querySelector('.entry-text article')) {
+        if (!root) return;
+        const compact = getSetting('sfx-compact-download-links', true);
+        const anchors = root.matches && root.matches('a[href]') ? [root] : [...root.querySelectorAll('a[href]')];
+        for (const anchor of anchors) {
+            if (anchor.childElementCount || !/^https?:$/i.test(anchor.protocol)) continue;
+            if (!isDownloadListingLink(anchor)) {
+                if (anchor.hasAttribute('data-sfx-link-original')) {
+                    anchor.textContent = anchor.dataset.sfxLinkOriginal;
+                    if (anchor.dataset.sfxLinkOriginalTitle) anchor.title = anchor.dataset.sfxLinkOriginalTitle;
+                    else anchor.removeAttribute('title');
+                    delete anchor.dataset.sfxLinkOriginal;
+                    delete anchor.dataset.sfxLinkOriginalTitle;
+                }
+                continue;
+            }
+            const text = anchor.textContent.trim();
+            if (!anchor.hasAttribute('data-sfx-link-original')) {
+                const bareUrl = anchor.href.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+                if (!/^(?:https?:\/\/|www\.)/i.test(text) && text.replace(/\/$/, '') !== bareUrl) continue;
+                anchor.dataset.sfxLinkOriginal = anchor.textContent;
+                anchor.dataset.sfxLinkOriginalTitle = anchor.getAttribute('title') || '';
+            }
+            const label = compact ? downloadHostLabel(anchor.href) : anchor.dataset.sfxLinkOriginal;
+            if (anchor.textContent !== label) anchor.textContent = label;
+            const title = compact ? anchor.href : anchor.dataset.sfxLinkOriginalTitle;
+            if (title) anchor.title = title;
+            else anchor.removeAttribute('title');
+        }
+    }
+
+    function enhanceProjectNotes(root) {
+        if (!root) return;
+        let index = document.querySelectorAll('.sfx-project-note').length;
+        for (const note of root.querySelectorAll('span[style]')) {
+            if (note.closest('.sfx-project-note') || note.style.color !== 'orange') continue;
+            const heading = getArticleSectionHeading(note);
+            if (!heading || !/side\s*projects?/i.test(heading.textContent)) continue;
+            // Only per-title notes follow a download row. Keep section-wide notices inline.
+            let boundary = note.previousSibling;
+            const indentation = [];
+            while (boundary && boundary.nodeType === Node.TEXT_NODE && !boundary.textContent.trim()) {
+                indentation.push(boundary);
+                boundary = boundary.previousSibling;
+            }
+            if (!boundary || boundary.nodeName !== 'BR') continue;
+            const rowNodes = [];
+            for (let node = boundary.previousSibling; node && node.nodeName !== 'BR'; node = node.previousSibling) rowNodes.unshift(node);
+            const rowText = rowNodes.map(node => node.textContent).join('');
+            if (!/\[[^\]]*\b(?:\d{3,4}p|4k)\b/i.test(rowText)) continue;
+            const title = rowText.split('[')[0].trim();
+            const trigger = document.createElement('button');
+            trigger.type = 'button';
+            trigger.className = 'sfx-project-note-trigger';
+            trigger.setAttribute('aria-label', `Project note for ${title}`);
+            trigger.setAttribute('aria-expanded', 'false');
+            trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v7M12 7v1"/></svg>';
+            const tip = document.createElement('span');
+            tip.id = `sfx-project-note-${++index}`;
+            tip.className = 'sfx-project-note';
+            tip.setAttribute('role', 'tooltip');
+            tip.setAttribute('popover', 'hint');
+            const nativePopover = 'popover' in HTMLElement.prototype;
+            if (!nativePopover) tip.dataset.sfxFallback = '';
+            else if (tip.popover !== 'hint') tip.setAttribute('popover', 'auto');
+            trigger.setAttribute('popovertarget', tip.id);
+            trigger.setAttribute('popovertargetaction', 'show');
+            const nativeInterest = nativePopover && 'interestForElement' in HTMLButtonElement.prototype;
+            if (nativeInterest) trigger.setAttribute('interestfor', tip.id);
+            // Keep the note in reading order and preserve its orange styling and links.
+            let following = note.nextSibling;
+            while (following && following.nodeType === Node.TEXT_NODE && !following.textContent.trim()) following = following.nextSibling;
+            if (following && following.nodeName === 'BR') following.remove();
+            indentation.forEach(node => node.remove());
+            tip.append(note);
+            boundary.before(trigger, tip);
+            let closeTimer;
+            const isOpen = () => nativePopover ? tip.matches(':popover-open') : tip.classList.contains('sfx-note-open');
+            const position = () => {
+                const r = trigger.getBoundingClientRect(), t = tip.getBoundingClientRect();
+                tip.style.left = `${Math.max(12, Math.min(r.right - t.width, innerWidth - t.width - 12))}px`;
+                const below = r.bottom + 6 + t.height <= innerHeight - 12;
+                tip.style.top = `${Math.max(12, below ? r.bottom + 6 : r.top - t.height - 6)}px`;
+            };
+            const close = () => {
+                clearTimeout(closeTimer);
+                if (nativePopover && isOpen()) tip.hidePopover();
+                tip.classList.remove('sfx-note-open');
+                trigger.setAttribute('aria-expanded', 'false');
+            };
+            const show = () => {
+                clearTimeout(closeTimer);
+                if (nativePopover && !isOpen()) tip.showPopover();
+                else if (!nativePopover) tip.classList.add('sfx-note-open');
+                trigger.setAttribute('aria-expanded', 'true');
+                position();
+            };
+            const scheduleClose = () => { closeTimer = setTimeout(() => { if (!trigger.matches(':hover,:focus') && !tip.matches(':hover')) close(); }, 180); };
+            if (!nativeInterest) {
+                trigger.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') show(); });
+                trigger.addEventListener('focus', show);
+                trigger.addEventListener('pointerleave', scheduleClose);
+                trigger.addEventListener('blur', scheduleClose);
+                tip.addEventListener('pointerenter', () => clearTimeout(closeTimer));
+                tip.addEventListener('pointerleave', scheduleClose);
+            }
+            trigger.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(); });
+            tip.addEventListener('toggle', () => { trigger.setAttribute('aria-expanded', String(isOpen())); if (isOpen()) position(); });
+            document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) { close(); e.preventDefault(); } });
+            document.addEventListener('pointerdown', e => { if (isOpen() && !trigger.contains(e.target) && !tip.contains(e.target)) close(); });
+            window.addEventListener('resize', () => { if (isOpen()) position(); });
+            window.addEventListener('scroll', () => {
+                if (!isOpen()) return;
+                const r = trigger.getBoundingClientRect();
+                if (r.bottom < 0 || r.top > innerHeight) close();
+                else position();
+            }, { passive: true });
+        }
+    }
+
+    function openSettingsDialog(page = 'general') {
+        const dialog = document.getElementById('sfx-settings-dialog');
+        if (!dialog) return;
+        const wrap = document.getElementById('sfx-island-wrap');
+        wrap.classList.add('sfx-settings-open');
+        const button = [...dialog.querySelectorAll('[data-settings-page]')].find(el => el.dataset.settingsPage === page);
+        if (button) button.click();
+        if (!dialog.open) {
+            const credentials = getTmdbCredentials();
+            dialog.querySelector('#sfx-input-tmdb-read-token').value = credentials.readToken;
+            dialog.querySelector('#sfx-input-tmdb-api-key').value = credentials.apiKey;
+            dialog.showModal();
+        }
+    }
+
+    function buildSettingsDialog(wrap) {
+        const oldView = wrap.querySelector('#sfx-island-settings-view');
+        const groups = [...oldView.querySelectorAll('.sfx-settings-section-title')].map(heading => ({ name: heading.textContent.trim(), group: heading.nextElementSibling }));
+        const close = oldView.querySelector('#sfx-island-settings-close');
+        close.setAttribute('aria-label', 'Close settings');
+        close.setAttribute('type', 'button');
+        const pages = [
+            ['general', 'General', 'Make SinFlix fit your everyday browsing.', 'M12 8v8m-4-4h8', '#858a94'],
+            ['links', 'Links & downloads', 'Choose how download links look and open.', 'M10 7l3-3a4 4 0 0 1 6 6l-4 4M14 17l-3 3a4 4 0 0 1-6-6l4-4', '#538ce0'],
+            ['drama', 'Drama actions', 'Control what happens when you select a title.', 'M4 5h16v14H4zM4 9h16', '#8064dd'],
+            ['tmdb', 'TheMovieDB', 'Connect artwork, ratings, cast, and episode information.', 'M8 5v14l11-7z', '#bd659a'],
+            ['hosts', 'Download hosts', 'Manage enhancements for your download services.', 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', '#cc8a43'],
+            ['about', 'About', 'SinFlix Modifier and helpful links.', 'M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', '#6e8995']
+        ];
+        const dialog = document.createElement('dialog');
+        dialog.id = 'sfx-settings-dialog';
+        dialog.setAttribute('closedby', 'any');
+        dialog.setAttribute('aria-labelledby', 'sfx-settings-brand');
+        dialog.innerHTML = `<div class="sfx-settings-layout">
+            <aside class="sfx-settings-sidebar"><div class="sfx-settings-brand"><strong id="sfx-settings-brand">SinFlix</strong><span>Settings</span></div>
+            <nav aria-label="Settings categories">${pages.map(([id, label, , path, color]) => `<button type="button" data-settings-page="${id}"><span class="sfx-settings-nav-icon" style="background:${color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></span>${label}</button>`).join('')}</nav></aside>
+            <div class="sfx-settings-scroll-container sfx-settings-main">${pages.map(([id, label, description]) => `<section data-settings-panel="${id}" hidden><h2>${label}</h2><p class="sfx-settings-intro">${description}</p></section>`).join('')}</div>
+        </div>`;
+        dialog.appendChild(close);
+        const mapping = { 'General Layout': 'general', 'Drama Title Click Options': 'drama', 'TheMovieDB': 'tmdb', 'Download Enhancements': 'links' };
+        for (const { name, group } of groups) {
+            const panel = dialog.querySelector(`[data-settings-panel="${mapping[name] || 'hosts'}"]`);
+            const heading = document.createElement('h3');
+            heading.textContent = name === 'General Layout' ? 'Page & navigation' : name.replace(/ Options$/, '');
+            panel.append(heading, group);
+        }
+        const linkGroup = document.createElement('div');
+        linkGroup.className = 'sfx-settings-group';
+        linkGroup.innerHTML = `<div class="sfx-switch-row"><span class="sfx-switch-label">Show host names for download links</span><label class="sfx-switch"><input type="checkbox" id="sfx-toggle-compact-download-links"><span class="sfx-slider"></span></label></div>`;
+        const linkPanel = dialog.querySelector('[data-settings-panel="links"]');
+        linkPanel.insertBefore(linkGroup, linkPanel.querySelector('h3'));
+        const appearanceHeading = document.createElement('h3');
+        appearanceHeading.textContent = 'Link appearance';
+        linkGroup.before(appearanceHeading);
+        const about = dialog.querySelector('[data-settings-panel="about"]');
+        const aboutBody = document.createElement('div');
+        aboutBody.className = 'sfx-settings-about';
+        aboutBody.innerHTML = '<p>SinFlix Modifier <strong>26.11.15</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>';
+        about.appendChild(aboutBody);
+        const descriptions = {
+            'sfx-toggle-back-to-top': 'Quickly return to the top of long pages.',
+            'sfx-toggle-move-ongoing': 'Show ongoing dramas before completed titles.',
+            'sfx-toggle-drama-search': 'Open title actions when you select a drama.',
+            'sfx-toggle-tmdb-enabled': 'Show artwork, ratings, cast, and episode details.',
+            'sfx-toggle-compact-download-links': 'Replace long URLs with host names. Short names keep their suffix, such as x.gd.',
+            'sfx-toggle-buzzheavier': 'Turn plain BuzzHeavier IDs into working links.',
+            'sfx-toggle-buzzheavier-split': 'Group episodes by video quality.',
+            'sfx-toggle-mega-fetchrr': 'Show the Fetchrr shortcut on Mega pages.'
+        };
+        for (const input of dialog.querySelectorAll('input, select')) {
+            const row = input.closest('.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row');
+            const label = row && row.querySelector('.sfx-switch-label, .sfx-select-label, .sfx-input-label');
+            if (!label) continue;
+            input.setAttribute('aria-label', label.textContent);
+            if (descriptions[input.id]) {
+                const copy = document.createElement('div');
+                copy.className = 'sfx-setting-copy';
+                label.before(copy);
+                copy.appendChild(label);
+                const hint = document.createElement('span');
+                hint.className = 'sfx-setting-hint';
+                hint.id = `${input.id}-hint`;
+                hint.textContent = descriptions[input.id];
+                copy.appendChild(hint);
+                input.setAttribute('aria-describedby', hint.id);
+            }
+        }
+        const selectPage = id => {
+            for (const panel of dialog.querySelectorAll('[data-settings-panel]')) panel.hidden = panel.dataset.settingsPanel !== id;
+            for (const button of dialog.querySelectorAll('[data-settings-page]')) {
+                if (button.dataset.settingsPage === id) button.setAttribute('aria-current', 'page');
+                else button.removeAttribute('aria-current');
+            }
+            dialog.querySelector('.sfx-settings-main').scrollTop = 0;
+        };
+        for (const button of dialog.querySelectorAll('[data-settings-page]')) button.addEventListener('click', () => selectPage(button.dataset.settingsPage));
+        selectPage('general');
+        oldView.replaceWith(dialog);
+        if (!('closedBy' in HTMLDialogElement.prototype)) {
+            const outside = e => { const r = dialog.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+            let pressedOutside = false;
+            dialog.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
+            dialog.addEventListener('pointerup', e => { if (pressedOutside && outside(e)) dialog.close(); });
+        }
+    }
+
+    function mountCornerControls(wrap) {
+        wrap.classList.add('sfx-corner-controls');
+        const launcher = document.createElement('button');
+        launcher.id = 'sfx-corner-launcher';
+        launcher.type = 'button';
+        launcher.setAttribute('aria-label', 'Show Settings and Chat');
+        launcher.setAttribute('aria-controls', 'sfx-corner-actions');
+        launcher.setAttribute('aria-expanded', 'false');
+        launcher.innerHTML = '<span aria-hidden="true"></span>';
+        const actions = document.createElement('div');
+        actions.id = 'sfx-corner-actions';
+        actions.className = 'sfx-corner-actions';
+        for (const id of ['sfx-island-settings', 'sfx-island-chat']) {
+            const button = wrap.querySelector('#' + id);
+            button.setAttribute('aria-label', id.endsWith('settings') ? 'Open settings' : 'Open SinFlix Chat');
+            button.type = 'button';
+            actions.appendChild(button);
+        }
+        wrap.append(launcher, actions);
+        const updateExpanded = () => launcher.setAttribute('aria-expanded', String(wrap.matches(':hover, :focus-within') || wrap.classList.contains('sfx-tools-open')));
+        for (const event of ['mouseenter', 'mouseleave', 'focusin', 'focusout']) wrap.addEventListener(event, () => setTimeout(updateExpanded, 0));
+        launcher.addEventListener('click', e => {
+            e.stopPropagation();
+            const open = wrap.classList.toggle('sfx-tools-open');
+            launcher.setAttribute('aria-expanded', String(open));
+            if (!open) launcher.blur();
+        });
+        document.addEventListener('pointerdown', e => {
+            if (!wrap.contains(e.target)) { wrap.classList.remove('sfx-tools-open'); launcher.setAttribute('aria-expanded', 'false'); }
+        });
+        buildSettingsDialog(wrap);
+    }
+
     function setupIslandEvents(wrap) {
         const input = wrap.querySelector('#sfx-island-input');
         const prevBtn = wrap.querySelector('#sfx-island-prev');
@@ -5216,7 +5625,6 @@
         const toggleBuzzheavierSplit = wrap.querySelector('#sfx-toggle-buzzheavier-split');
         const toggleBuzzheavierCopyAll = wrap.querySelector('#sfx-toggle-buzzheavier-copy-all');
         const toggleBuzzheavierCustomSelect = wrap.querySelector('#sfx-toggle-buzzheavier-custom-select');
-        const selectBuzzheavierDownloadStyle = wrap.querySelector('#sfx-select-buzzheavier-download-style');
         const selectDownloadStyle = wrap.querySelector('#sfx-select-download-style');
         const toggleDramaSearch = wrap.querySelector('#sfx-toggle-drama-search');
         const toggleMoveOngoing = wrap.querySelector('#sfx-toggle-move-ongoing');
@@ -5240,12 +5648,26 @@
         const toggleTransferItUI = wrap.querySelector('#sfx-toggle-transferit-ui');
         const toggleTransferItCopyAll = wrap.querySelector('#sfx-toggle-transferit-copy-all');
         const clearBtn = wrap.querySelector('#sfx-island-search-clear');
+        const settingsDialog = wrap.querySelector('#sfx-settings-dialog');
+        const compactLinks = wrap.querySelector('#sfx-toggle-compact-download-links');
+        if (compactLinks) {
+            compactLinks.checked = getSetting('sfx-compact-download-links', true);
+            compactLinks.addEventListener('change', () => {
+                setSetting('sfx-compact-download-links', compactLinks.checked);
+                refreshDownloadLinkLabels();
+            });
+        }
+        if (settingsDialog) settingsDialog.addEventListener('close', () => {
+            saveTmdbCredentials(false);
+            wrap.classList.remove('sfx-settings-open');
+        });
 
         let isFocused = false;
         let isHovered = false;
         let isScrolled = false;
 
         function updateIslandState() {
+            if (wrap.classList.contains('sfx-corner-controls')) { wrap.classList.remove('sfx-collapsed'); return; }
             if (wrap.classList.contains('sfx-settings-open') || wrap.classList.contains('sfx-progress-mode')) {
                 wrap.classList.remove('sfx-collapsed');
                 return;
@@ -5280,6 +5702,7 @@
 
         // Prevent scroll leakage from settings panel to parent site page
         wrap.addEventListener('wheel', (e) => {
+            if (settingsDialog && settingsDialog.open) return;
             if (!wrap.classList.contains('sfx-settings-open')) return;
 
             const scrollContainer = wrap.querySelector('.sfx-settings-scroll-container');
@@ -5379,6 +5802,7 @@
         settingsBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             wrap.classList.add('sfx-settings-open');
+            if (settingsDialog) openSettingsDialog();
             if (inputTmdbReadToken) {
                 const { readToken } = getTmdbCredentials();
                 inputTmdbReadToken.value = readToken;
@@ -5396,6 +5820,7 @@
                 saveTmdbCredentials(false);
             }
             wrap.classList.remove('sfx-settings-open');
+            if (settingsDialog && settingsDialog.open) settingsDialog.close();
             updateIslandState();
         });
 
@@ -5442,13 +5867,6 @@
             });
         }
 
-        if (selectBuzzheavierDownloadStyle) {
-            selectBuzzheavierDownloadStyle.value = getSetting('sfx-buzzheavier-download-style', 'tab');
-            selectBuzzheavierDownloadStyle.addEventListener('change', () => {
-                setSetting('sfx-buzzheavier-download-style', selectBuzzheavierDownloadStyle.value);
-            });
-        }
-
         if (toggleTransferItUI) {
             toggleTransferItUI.checked = getSetting('sfx-transferit-ui-enhancements', true);
             toggleTransferItUI.addEventListener('change', () => {
@@ -5471,7 +5889,7 @@
             });
         }
 
-        selectDownloadStyle.value = getSetting('sfx-download-link-style', 'tab');
+        selectDownloadStyle.value = getDownloadLinkStyle();
         selectDownloadStyle.addEventListener('change', () => {
             setSetting('sfx-download-link-style', selectDownloadStyle.value);
         });
@@ -6015,7 +6433,7 @@
                 if (!parent) return NodeFilter.FILTER_REJECT;
                 const tag = parent.tagName;
                 if (['A', 'SCRIPT', 'STYLE', 'NOSCRIPT'].includes(tag)) return NodeFilter.FILTER_REJECT;
-                if (parent.closest('a, .sfx-drama-title')) return NodeFilter.FILTER_REJECT;
+                if (parent.closest('a, .sfx-drama-title, .sfx-project-note, .sfx-project-note-trigger')) return NodeFilter.FILTER_REJECT;
                 return n.nodeValue.trim().length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
             }
         });
@@ -6048,6 +6466,7 @@
 
                 lines.forEach((line, lineIdx) => {
                     const lineFrag = document.createDocumentFragment();
+                    buzzRegex.lastIndex = 0;
                     const dramaMatch = getDramaMatch(line);
 
                     if (dramaMatch) {
@@ -6061,6 +6480,9 @@
                         const titleSpan = document.createElement('span');
                         titleSpan.className = 'sfx-drama-title';
                         titleSpan.setAttribute('data-name', dramaMatch.name);
+                        titleSpan.setAttribute('role', 'button');
+                        titleSpan.setAttribute('tabindex', '0');
+                        titleSpan.setAttribute('aria-haspopup', 'dialog');
                         titleSpan.textContent = line.slice(dramaMatch.start, dramaMatch.start + dramaMatch.length);
                         lineFrag.appendChild(titleSpan);
 
@@ -6144,6 +6566,42 @@
         if (!w) {
             showNotification('Popup blocked! Allow popups for this site.', 'error', 6000);
         }
+        return w;
+    }
+
+    function getDownloadLinkStyle() {
+        const style = getSetting('sfx-download-link-style', 'tab');
+        return ['tab', 'popup', 'self'].includes(style) ? style : 'tab';
+    }
+
+    function openDownloadLink(url, style = getDownloadLinkStyle(), reservedPopup = null) {
+        if (style === 'self') window.location.assign(url);
+        else if (style === 'popup') {
+            if (reservedPopup) {
+                if (!reservedPopup.closed) reservedPopup.location.href = url;
+            } else sfxOpenPopup(url);
+        } else if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: true, insert: true });
+        else window.open(url, '_blank', 'noopener,noreferrer');
+    }
+
+    let downloadNavigationBound = false;
+    function setupDownloadNavigation() {
+        if (downloadNavigationBound) return;
+        downloadNavigationBound = true;
+        // Capture existing and later-added links before page handlers or stale per-link handlers.
+        document.addEventListener('click', e => {
+            if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            const anchor = e.target.closest('a[href]');
+            if (!anchor || !/^https?:$/.test(anchor.protocol) || anchor.hasAttribute('hx-get')) return;
+            const articleLink = anchor.closest('.entry-text article') && isDownloadListingLink(anchor, true);
+            const pasteLink = anchor.closest('.sfx-pst-container, #prettyprint, #prettymessage, #cleartext, pre');
+            const buzzFile = /(^|\.)buzzheavier\.com$/i.test(anchor.hostname) && /^\/[a-zA-Z0-9]{12}\/?$/.test(anchor.pathname) && anchor.closest('table, .sfx-quality-section');
+            const searchLink = anchor.matches('#sfx-tmdb-dl-dramaday, #sfx-tmdb-dl-extto');
+            if (!articleLink && !pasteLink && !buzzFile && !searchLink) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openDownloadLink(anchor.href);
+        }, true);
     }
 
     function showNotification(message, type = 'info', duration = 3000) {
@@ -7113,6 +7571,21 @@
 
     function showProgressIsland(message, statusType = 'progress', onConfirm = null, onCancel = null) {
         let island = document.getElementById('sfx-island-wrap');
+        if (island && island.classList.contains('sfx-corner-controls')) {
+            let notice = document.getElementById('sfx-corner-status');
+            if (!notice) { notice = document.createElement('div'); notice.id = 'sfx-corner-status'; notice.setAttribute('role', 'status'); document.body.appendChild(notice); }
+            clearTimeout(notice.sfxHideTimer);
+            notice.replaceChildren(document.createTextNode(message));
+            notice.hidden = false;
+            for (const [label, callback] of [['Continue', onConfirm], ['Cancel', onCancel]]) if (callback) {
+                const button = document.createElement('button');
+                button.type = 'button'; button.textContent = label;
+                button.addEventListener('click', () => { notice.hidden = true; callback(); });
+                notice.appendChild(button);
+            }
+            if (statusType !== 'progress' && !onConfirm && !onCancel) notice.sfxHideTimer = setTimeout(() => { notice.hidden = true; }, 3000);
+            return;
+        }
         if (!island) {
             island = document.createElement('div');
             island.id = 'sfx-island-wrap';
@@ -7227,6 +7700,11 @@
 
     function hideProgressIsland(island) {
         if (!island) return;
+        if (island.classList.contains('sfx-corner-controls')) {
+            const notice = document.getElementById('sfx-corner-status');
+            if (notice) notice.hidden = true;
+            return;
+        }
 
         const isMainPage = window.location.href.includes('rentry.co/sin-flix') || window.location.href.includes('rentry.co/sin0flix') || window.location.href.includes('text.is/Sinflix');
 
@@ -7450,6 +7928,10 @@
         let currentSrv = startServerIndex;
         let attempt = 1;
         const maxAttempts = 6;
+        const downloadStyle = getDownloadLinkStyle();
+        // Reserve the popup during the user's click, before asynchronous host resolution.
+        const downloadPopup = type === 'dl' && downloadStyle === 'popup' ? sfxOpenPopup('about:blank') : null;
+        if (type === 'dl' && downloadStyle === 'popup' && !downloadPopup) return;
 
         const restoreBtn = () => {
             if (elementToReset) {
@@ -7474,6 +7956,7 @@
 
         function tryResolve() {
             if (attempt > maxAttempts) {
+                if (downloadPopup && !downloadPopup.closed) downloadPopup.close();
                 showProgressIsland(`Failed: All servers offline`, 'error');
                 restoreBtn();
                 return;
@@ -7495,18 +7978,7 @@
                         }
                     } else if (type === 'dl') {
                         showProgressIsland(`Starting download...`, 'success');
-                        const style = getSetting('sfx-buzzheavier-download-style', 'tab');
-                        if (style === 'popup') {
-                            window.open(directUrl, '_blank', 'width=800,height=600,scrollbars=yes,resizable=yes');
-                        } else if (style === 'tab') {
-                            if (typeof GM_openInTab === 'function') {
-                                GM_openInTab(directUrl, { active: false, insert: true });
-                            } else {
-                                window.location.assign(directUrl);
-                            }
-                        } else {
-                            window.location.assign(directUrl);
-                        }
+                        openDownloadLink(directUrl, downloadStyle, downloadPopup);
                         restoreBtn();
                     }
                 } else {
@@ -8614,6 +9086,7 @@
     }
 
     function init() {
+        setupDownloadNavigation();
         const host = window.location.hostname;
         const isBuzzheavier = host.includes('buzzheavier.com') ||
                               document.querySelector('meta[name="application-name"][content="buzzheavier.com"]') !== null ||
@@ -8877,6 +9350,7 @@
                 reorderSections();
             }
             enhanceDayHeaders(content);
+            enhanceProjectNotes(content);
             enhancePageContent(content);
             setupCompletedDramasFilter(content);
         }
@@ -9030,6 +9504,7 @@
                             <select id="sfx-select-download-style">
                                 <option value="tab">New Tab</option>
                                 <option value="popup">Popup Window</option>
+                                <option value="self">Same Page</option>
                             </select>
                         </div>
                         <div class="sfx-settings-row-divider"></div>
@@ -9062,15 +9537,6 @@
                     <!-- SECTION: BUZZHEAVIER OPTIONS -->
                     <div class="sfx-settings-section-title">BuzzHeavier Options</div>
                     <div class="sfx-settings-group">
-                        <div class="sfx-settings-select-row">
-                            <span class="sfx-select-label">BuzzHeavier Download Style</span>
-                            <select id="sfx-select-buzzheavier-download-style">
-                                <option value="tab">New Tab</option>
-                                <option value="popup">Popup Window</option>
-                                <option value="self">Same Page</option>
-                            </select>
-                        </div>
-                        <div class="sfx-settings-row-divider"></div>
                         <div class="sfx-switch-row">
                             <span class="sfx-switch-label">BuzzHeavier Link Conversion</span>
                             <label class="sfx-switch">
@@ -9195,45 +9661,138 @@
             </div>
         `;
         document.body.appendChild(wrap);
+        mountCornerControls(wrap);
         setupIslandEvents(wrap);
+        if (content) {
+            refreshDownloadLinkLabels(content);
+            const linkObserver = new MutationObserver(mutations => {
+                for (const mutation of mutations) for (const node of mutation.addedNodes) {
+                    if (node.nodeType === Node.ELEMENT_NODE) refreshDownloadLinkLabels(node);
+                }
+            });
+            linkObserver.observe(content, { childList: true, subtree: true });
+        }
 
         // Create and append the popover menu to body
         const popover = document.createElement('div');
         popover.id = 'sfx-popover-menu';
+        popover.setAttribute('role', 'dialog');
+        popover.setAttribute('aria-labelledby', 'sfx-popover-title');
+        const nativeTitlePopover = 'popover' in HTMLElement.prototype;
+        if (nativeTitlePopover) popover.setAttribute('popover', 'auto');
         popover.innerHTML = `
             <div class="sfx-popover-header">
-                <span class="sfx-popover-title">Options</span>
-                <button class="sfx-popover-copy-btn" id="sfx-popover-copy" title="Copy Drama Name">
-                    <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-                </button>
+                <h2 class="sfx-popover-title" id="sfx-popover-title">Title actions</h2>
+                <button class="sfx-popover-close" id="sfx-popover-close" type="button" aria-label="Close title actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
             </div>
-            <div class="sfx-popover-divider"></div>
-            <div class="sfx-popover-search-row">
-                <span class="sfx-popover-search-label">Search with</span>
+            <div class="sfx-popover-search-row" role="group" aria-labelledby="sfx-popover-search-label">
+                <span class="sfx-popover-search-label" id="sfx-popover-search-label">Search</span>
                 <div class="sfx-popover-icons">
-                    <button class="sfx-popover-icon-btn" id="sfx-popover-google" title="Search Google">
-                        <svg viewBox="-3 0 262 262" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid"><path d="M255.878 133.451c0-10.734-.871-18.567-2.756-26.69H130.55v48.448h71.947c-1.45 12.04-9.283 30.172-26.69 42.356l-.244 1.622 38.755 30.023 2.685.268c24.659-22.774 38.875-56.282 38.875-96.027" fill="#4285F4"/><path d="M130.55 261.1c35.248 0 64.839-11.605 86.453-31.622l-41.196-31.913c-11.024 7.688-25.82 13.055-45.257 13.055-34.523 0-63.824-22.773-74.269-54.25l-1.531.13-40.298 31.187-.527 1.465C35.393 231.798 79.49 261.1 130.55 261.1" fill="#34A853"/><path d="M56.281 156.37c-2.756-8.123-4.351-16.827-4.351-25.82 0-8.994 1.595-17.697 4.206-25.82l-.073-1.73L15.26 71.312l-1.335.635C5.077 89.644 0 109.517 0 130.55s5.077 40.905 13.925 58.602l42.356-32.782" fill="#FBBC05"/><path d="M130.55 50.479c24.514 0 41.05 10.589 50.479 19.438l36.844-35.974C195.245 12.91 165.798 0 130.55 0 79.49 0 35.393 29.301 13.925 71.947l42.211 32.783c10.59-31.477 39.891-54.251 74.414-54.251" fill="#EB4335"/></svg>
-                    </button>
-                    <button class="sfx-popover-icon-btn" id="sfx-popover-mdl" title="Search MyDramaList">
-                        <svg viewBox="0 0 48 48" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M38.5 5.5h-29a4 4 0 0 0-4 4v29a4 4 0 0 0 4 4h29a4 4 0 0 0 4-4v-29a4 4 0 0 0-4-4"/><path fill="none" d="M9.5 29.591V18.396l5.604 11.208l5.604-11.191v11.191m2.382 0V18.396h2.521a4.903 4.903 0 0 1 4.903 4.904v1.4a4.903 4.903 0 0 1-4.903 4.904zm9.806-11.208v11.208H38.5"/></svg>
-                    </button>
-                    <button class="sfx-popover-icon-btn" id="sfx-popover-imdb" title="Search IMDb">
-                        <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-label="IMDb" role="img"><rect width="512" height="512" rx="15%" fill="#f5c518"/><path fill="#000000" d="M104 328V184H64v144zM189 184l-9 67-5-36-5-31h-50v144h34v-95l14 95h25l13-97v97h34V184zM256 328V184h62c15 0 26 11 26 25v94c0 14-11 25-26 25zm47-118l-9-1v94c5 0 9-1 10-3 2-2 2-8 2-18v-56-12l-3-4zM419 220h3c14 0 26 11 26 25v58c0 14-12 25-26 25h-3c-8 0-16-4-21-11l-2 9h-36V184h38v46c5-6 13-10 21-10zm-8 70v-34l-1-11c-1-2-4-3-6-3s-5 1-6 3v57c1 2 4 3 6 3s6-1 6-3l1-12z"/></svg>
-                    </button>
+                    <button class="sfx-popover-icon-btn" id="sfx-popover-google" type="button" aria-label="Search Google" title="Search Google"><svg aria-hidden="true" viewBox="-3 0 262 262" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid"><path d="M255.878 133.451c0-10.734-.871-18.567-2.756-26.69H130.55v48.448h71.947c-1.45 12.04-9.283 30.172-26.69 42.356l-.244 1.622 38.755 30.023 2.685.268c24.659-22.774 38.875-56.282 38.875-96.027" fill="#4285F4"/><path d="M130.55 261.1c35.248 0 64.839-11.605 86.453-31.622l-41.196-31.913c-11.024 7.688-25.82 13.055-45.257 13.055-34.523 0-63.824-22.773-74.269-54.25l-1.531.13-40.298 31.187-.527 1.465C35.393 231.798 79.49 261.1 130.55 261.1" fill="#34A853"/><path d="M56.281 156.37c-2.756-8.123-4.351-16.827-4.351-25.82 0-8.994 1.595-17.697 4.206-25.82l-.073-1.73L15.26 71.312l-1.335.635C5.077 89.644 0 109.517 0 130.55s5.077 40.905 13.925 58.602l42.356-32.782" fill="#FBBC05"/><path d="M130.55 50.479c24.514 0 41.05 10.589 50.479 19.438l36.844-35.974C195.245 12.91 165.798 0 130.55 0 79.49 0 35.393 29.301 13.925 71.947l42.211 32.783c10.59-31.477 39.891-54.251 74.414-54.251" fill="#EB4335"/></svg><span>Google</span></button>
+                    <button class="sfx-popover-icon-btn" id="sfx-popover-mdl" type="button" aria-label="Search MyDramaList" title="Search MyDramaList"><svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M38.5 5.5h-29a4 4 0 0 0-4 4v29a4 4 0 0 0 4 4h29a4 4 0 0 0 4-4v-29a4 4 0 0 0-4-4"/><path fill="none" d="M9.5 29.591V18.396l5.604 11.208l5.604-11.191v11.191m2.382 0V18.396h2.521a4.903 4.903 0 0 1 4.903 4.904v1.4a4.903 4.903 0 0 1-4.903 4.904zm9.806-11.208v11.208H38.5"/></svg><span>MyDramaList</span></button>
+                    <button class="sfx-popover-icon-btn" id="sfx-popover-imdb" type="button" aria-label="Search IMDb" title="Search IMDb"><svg aria-hidden="true" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-label="IMDb" role="img"><rect width="512" height="512" rx="15%" fill="#f5c518"/><path fill="#000000" d="M104 328V184H64v144zM189 184l-9 67-5-36-5-31h-50v144h34v-95l14 95h25l13-97v97h34V184zM256 328V184h62c15 0 26 11 26 25v94c0 14-11 25-26 25zm47-118l-9-1v94c5 0 9-1 10-3 2-2 2-8 2-18v-56-12l-3-4zM419 220h3c14 0 26 11 26 25v58c0 14-12 25-26 25h-3c-8 0-16-4-21-11l-2 9h-36V184h38v46c5-6 13-10 21-10zm-8 70v-34l-1-11c-1-2-4-3-6-3s-5 1-6 3v57c1 2 4 3 6 3s6-1 6-3l1-12z"/></svg><span>IMDb</span></button>
                 </div>
             </div>
+            <div class="sfx-popover-copy-actions" role="group" aria-label="Copy">
+                <button class="sfx-popover-copy-btn" id="sfx-popover-mdl-copy" type="button" aria-label="Copy MyDramaList link" title="Copy MyDramaList link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 13 4-4M8 15l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 3 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></svg><span>Copy MDL link</span></button>
+                <button class="sfx-popover-copy-btn" id="sfx-popover-copy" type="button" aria-label="Copy title" title="Copy title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg><span>Copy title</span></button>
+            </div>
+            <p class="sfx-popover-status" role="status" aria-live="polite" aria-atomic="true"></p>
         `;
         document.body.appendChild(popover);
 
         let activeDramaName = '';
         let activeDramaElement = null;
+        let popoverTrigger = null;
+        let pointerToggleTitle = null;
+        let popoverGeneration = 0;
+        let popoverNoticeTimer;
+        let lastPopoverNotice = '';
 
-        function hidePopover() {
-            popover.classList.remove('sfx-show');
-            setTimeout(() => {
-                popover.style.display = 'none';
-            }, 150);
+        function isTitlePopoverOpen() {
+            return nativeTitlePopover ? popover.matches(':popover-open') : popover.classList.contains('sfx-show');
         }
+
+        function positionTitlePopover() {
+            if (!isTitlePopoverOpen() || !popoverTrigger?.isConnected) return;
+            const rect = popoverTrigger.getBoundingClientRect();
+            const box = popover.getBoundingClientRect();
+            const below = rect.bottom + box.height + 8 <= innerHeight - 12;
+            popover.style.left = `${Math.max(12, Math.min(rect.left + (rect.width - box.width) / 2, innerWidth - box.width - 12))}px`;
+            popover.style.top = `${Math.max(12, Math.min(below ? rect.bottom + 8 : rect.top - box.height - 8, innerHeight - box.height - 12))}px`;
+        }
+
+        function resetPopoverCopyState() {
+            const button = popover.querySelector('#sfx-popover-mdl-copy');
+            button.removeAttribute('aria-busy');
+            button.removeAttribute('aria-disabled');
+            popover.querySelector('.sfx-popover-status').textContent = '';
+            clearTimeout(popoverNoticeTimer);
+        }
+
+        function hidePopover(restoreFocus = false) {
+            popoverGeneration++;
+            if (nativeTitlePopover && isTitlePopoverOpen()) popover.hidePopover();
+            popover.classList.remove('sfx-show');
+            popoverTrigger?.setAttribute('aria-expanded', 'false');
+            resetPopoverCopyState();
+            if (restoreFocus && popoverTrigger?.isConnected) popoverTrigger.focus({ preventScroll: true });
+        }
+
+        function showTitlePopover(trigger, keyboard = false) {
+            popoverGeneration++;
+            popoverTrigger?.setAttribute('aria-expanded', 'false');
+            popoverTrigger = trigger;
+            trigger.setAttribute('aria-controls', popover.id);
+            trigger.setAttribute('aria-expanded', 'true');
+            resetPopoverCopyState();
+            popover.querySelector('.sfx-popover-title').textContent = activeDramaName;
+            popover.classList.add('sfx-show');
+            if (nativeTitlePopover && !isTitlePopoverOpen()) popover.showPopover({ source: trigger });
+            positionTitlePopover();
+            if (keyboard) popover.querySelector('#sfx-popover-google').focus({ preventScroll: true });
+        }
+
+        function showPopoverNotice(message, tone = 'info') {
+            const notice = popover.querySelector('.sfx-popover-status');
+            clearTimeout(popoverNoticeTimer);
+            if (message === lastPopoverNotice) message += '\u00a0';
+            lastPopoverNotice = message;
+            notice.textContent = message;
+            notice.dataset.tone = tone;
+            positionTitlePopover();
+            if (tone !== 'progress') popoverNoticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
+        }
+
+        async function writePopoverClipboard(text) {
+            if (typeof GM_setClipboard === 'function') await GM_setClipboard(text, 'text');
+            else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+            else if (!copyTextToClipboard(text)) throw new Error('Clipboard unavailable');
+        }
+
+        if (nativeTitlePopover) {
+            popover.addEventListener('beforetoggle', e => {
+                if (e.newState !== 'closed') return;
+                popoverGeneration++;
+                popover.classList.remove('sfx-show');
+                popoverTrigger?.setAttribute('aria-expanded', 'false');
+                resetPopoverCopyState();
+            });
+        }
+        popover.querySelector('#sfx-popover-close').addEventListener('click', () => hidePopover(true));
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && isTitlePopoverOpen()) { e.preventDefault(); hidePopover(true); }
+        });
+        document.addEventListener('pointerdown', e => {
+            // Native light-dismiss may close the popup before the title's click arrives.
+            pointerToggleTitle = isTitlePopoverOpen() && e.target.closest('.sfx-drama-title') === popoverTrigger ? popoverTrigger : null;
+            if (isTitlePopoverOpen() && !popover.contains(e.target) && !e.target.closest('.sfx-drama-title')) hidePopover();
+        });
+        popover.addEventListener('focusout', e => {
+            if (e.relatedTarget && !popover.contains(e.relatedTarget) && e.relatedTarget !== popoverTrigger) hidePopover();
+        });
+        window.addEventListener('resize', positionTitlePopover, { passive: true });
+        window.addEventListener('scroll', () => { if (isTitlePopoverOpen()) hidePopover(); }, { passive: true });
 
         function openSearchLink(url) {
             const style = getSetting('sfx-drama-search-open-style', 'tab');
@@ -9267,22 +9826,43 @@
             hidePopover();
         });
 
-        popover.querySelector('#sfx-popover-copy').addEventListener('click', (e) => {
+        popover.querySelector('#sfx-popover-copy').addEventListener('click', async (e) => {
             e.stopPropagation();
-            if (typeof GM_setClipboard !== 'undefined') {
-                GM_setClipboard(activeDramaName);
-            } else {
-                navigator.clipboard.writeText(activeDramaName);
+            const generation = popoverGeneration;
+            try {
+                await writePopoverClipboard(activeDramaName);
+                if (generation === popoverGeneration && isTitlePopoverOpen()) showPopoverNotice('Title copied', 'success');
+            } catch (_) {
+                if (generation === popoverGeneration && isTitlePopoverOpen()) showPopoverNotice('Couldn’t copy the title. Try again.', 'error');
             }
-            const btn = popover.querySelector('#sfx-popover-copy');
-            const origHTML = btn.innerHTML;
-            btn.innerHTML = `<svg viewBox="0 0 24 24"><path fill="#30d158" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`;
-            btn.title = 'Copied!';
-            setTimeout(() => {
-                btn.innerHTML = origHTML;
-                btn.title = 'Copy Drama Name';
-                hidePopover();
-            }, 700);
+        });
+
+        popover.querySelector('#sfx-popover-mdl-copy').addEventListener('click', async e => {
+            e.stopPropagation();
+            const button = e.currentTarget;
+            if (button.getAttribute('aria-disabled') === 'true') return;
+            const title = activeDramaName;
+            const year = (title.match(/\b(19\d\d|20\d\d)\b/) || [])[1] || '';
+            const generation = popoverGeneration;
+            const isCurrent = () => generation === popoverGeneration && isTitlePopoverOpen();
+            button.setAttribute('aria-busy', 'true');
+            button.setAttribute('aria-disabled', 'true');
+            showPopoverNotice('Finding MyDramaList link…', 'progress');
+            try {
+                const result = await resolveMdlDrama(title, year);
+                if (!isCurrent()) return;
+                const url = result?.matched?.url;
+                if (!url || !/^https:\/\/(?:www\.)?mydramalist\.com\/\d+(?:[-/]|$)/i.test(url)) {
+                    showPopoverNotice('No matching link found. Search MyDramaList to choose the title.', 'error');
+                    return;
+                }
+                await writePopoverClipboard(url);
+                if (isCurrent()) showPopoverNotice('MyDramaList link copied', 'success');
+            } catch (_) {
+                if (isCurrent()) showPopoverNotice('Couldn’t copy the link. Open MyDramaList to try again.', 'error');
+            } finally {
+                if (isCurrent()) { button.removeAttribute('aria-busy'); button.removeAttribute('aria-disabled'); }
+            }
         });
 
         // ==========================================
@@ -9294,6 +9874,7 @@
         let activeTmdbCopyText = '';
         let currentMediaData = null;
         let mediaRenderGeneration = 0;
+        let mediaNoticeTimer = null;
         let currentPersonData = null;
         const tmdbNavStack = [];
         let activeTmdbIsPerson = false;
@@ -9669,6 +10250,7 @@
             // Strategy 3: Fallback to table row links / cells on the page
             const links = Array.from(document.querySelectorAll('a, td, p, li'));
             for (const el of links) {
+                if (el.closest('#sfx-tmdb-modal-backdrop, #sfx-island-wrap, #sfx-popover-menu')) continue;
                 const text = el.textContent || '';
                 const cleanText = stripThe(stripPunct(text));
                 if (cleanText === cleanTarget || (cleanText && cleanText.includes(cleanTarget))) {
@@ -9677,6 +10259,133 @@
             }
 
             return null;
+        }
+
+        function collectDramaDownloadLinks(titleElement) {
+            if (!titleElement) return [];
+            if (titleElement.closest('#sfx-tmdb-modal-backdrop, #sfx-island-wrap')) return [];
+            const scope = titleElement.closest('tr, li, p') || titleElement.parentElement;
+            if (!scope) return [];
+            const links = new Map();
+            let context = '';
+            const addLink = (raw, label = '') => {
+                try {
+                    const url = new URL(raw, location.href);
+                    if (!/^https?:$/.test(url.protocol)) return;
+                    const host = url.hostname.replace(/^www\./, '');
+                    if (/(^|\.)(mydramalist\.com|imdb\.com|themoviedb\.org|youtube\.com|youtu\.be|google\.com)$/.test(host) && host !== 'drive.google.com') return;
+                    if (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search) return;
+                    if (host === 'rentry.co' && /^\/sin-?0?flix\/?$/.test(url.pathname)) return;
+                    const cleanLabel = label.trim().replace(/\s+/g, ' ');
+                    const quality = ((context + ' ' + cleanLabel).match(/\b(?:2160p|1080p|720p|540p|480p|360p|4k)\b/gi) || []).pop();
+                    const hostName = host === 'buzzheavier.com' ? 'BuzzHeavier' : host === 'mega.nz' ? 'MEGA' : host;
+                    const explicitName = cleanLabel.replace(/\b(?:2160p|1080p|720p|540p|480p|360p|4k)\b/gi, '').replace(/^[\s\[\]():|–-]+|[\s\[\]():|–-]+$/g, '');
+                    const name = explicitName && !/^(?:https?:|www\.|[a-zA-Z0-9]{12}$|download(?: link)?$|link$|here$)/i.test(explicitName) ? explicitName : hostName;
+                    const qualityName = quality ? (quality.toLowerCase() === '4k' ? '2160p' : quality.toLowerCase()) : 'Sources';
+                    if (!links.has(url.href)) links.set(url.href, { url: url.href, name, host: hostName, quality: qualityName });
+                } catch (_) { /* Ignore malformed or non-navigation URLs in the listing. */ }
+            };
+            if (titleElement.matches('a[href]')) addLink(titleElement.href);
+            const walker = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+            walker.currentNode = titleElement;
+            let node;
+            while ((node = walker.nextNode())) {
+                if (titleElement.contains(node)) continue;
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    if (node.matches('br, hr, h1, h2, h3, h4, .sfx-drama-title, #sfx-tmdb-modal-backdrop, #sfx-island-wrap')) break;
+                    if (node.matches('a[href]')) addLink(node.href, node.textContent);
+                    continue;
+                }
+                const text = node.nodeValue || '';
+                if (!text.trim()) continue;
+                const firstLine = text.split(/\r?\n/)[0];
+                context += firstLine;
+                if (!node.parentElement.closest('a')) {
+                    const withoutUrls = firstLine.replace(/https?:\/\/[^\s<>"']+/g, url => { addLink(url.replace(/[),.;]+$/, '')); return ''; });
+                    for (const match of withoutUrls.matchAll(/\b(?![a-zA-Z]{12}\b)([a-zA-Z0-9]{12})\b/g)) addLink('https://buzzheavier.com/' + match[1]);
+                }
+                if (/\r?\n/.test(text)) break;
+            }
+            return [...links.values()];
+        }
+
+        let listingTargetId = 0;
+        let listingNavigationId = 0;
+        let highlightedListing = null;
+        let listingHighlightTimer;
+        async function showDramaListing(listing) {
+            if (!listing?.isConnected) return;
+            const navigationId = ++listingNavigationId;
+            clearTimeout(listingHighlightTimer);
+            highlightedListing?.classList.remove('sfx-listing-highlight');
+            if (tmdbModalEl?.open) {
+                const closed = new Promise(resolve => tmdbModalEl.addEventListener('close', resolve, { once: true }));
+                closeTmdbModal();
+                await closed;
+            }
+            if (navigationId !== listingNavigationId || !listing.isConnected) return;
+            const result = listing.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
+            if (result && typeof result.then === 'function') await result;
+            else {
+                // Scroll promises are not supported everywhere; wait until scrolling settles.
+                await new Promise(resolve => {
+                    let idle;
+                    const finish = () => { clearTimeout(idle); window.removeEventListener('scroll', onScroll); window.removeEventListener('scrollend', finish); resolve(); };
+                    const onScroll = () => { clearTimeout(idle); idle = setTimeout(finish, 120); };
+                    window.addEventListener('scroll', onScroll, { passive: true });
+                    window.addEventListener('scrollend', finish, { once: true });
+                    onScroll();
+                });
+            }
+            if (navigationId !== listingNavigationId || !listing.isConnected) return;
+            if (!listing.hasAttribute('tabindex')) listing.tabIndex = -1;
+            listing.focus({ preventScroll: true });
+            highlightedListing = listing;
+            listing.classList.add('sfx-listing-highlight');
+            listingHighlightTimer = setTimeout(() => { listing.classList.remove('sfx-listing-highlight'); highlightedListing = null; }, 2200);
+        }
+
+        function renderDownloadOptions(data) {
+            const modalWrap = createTmdbModal();
+            const title = data.name || data.title || activeDramaName;
+            const isMovie = data._mediaType === 'movie';
+            // The page index contains dramas, so a similarly named movie must never reuse its links.
+            const normalizeListingName = name => (name || '').replace(/\(\d{4}\)/g, '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+            const clickedName = activeDramaElement?.dataset.name || '';
+            const matchesClicked = activeDramaElement?.isConnected && [data._cleanName, title].some(name => name && normalizeListingName(name) === normalizeListingName(clickedName));
+            const listing = isMovie ? null : matchesClicked ? activeDramaElement : findDramaOnSinFlix(data._cleanName || title);
+            const links = isMovie ? [] : collectDramaDownloadLinks(listing);
+            const sources = modalWrap.querySelector('#sfx-tmdb-dl-sinflix');
+            sources.replaceChildren();
+            sources.style.display = listing ? 'grid' : 'none';
+            if (listing) {
+                if (!listing.id) listing.id = 'sfx-download-listing-' + (++listingTargetId);
+                const anchor = document.createElement('a');
+                anchor.className = 'sfx-download-source';
+                anchor.href = '#' + listing.id;
+                anchor.setAttribute('aria-label', 'View download listing for ' + title);
+                anchor.innerHTML = '<span>View downloads on page</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M6 14l6 6 6-6"/></svg>';
+                anchor.addEventListener('click', e => {
+                    e.preventDefault();
+                    showDramaListing(listing);
+                });
+                sources.appendChild(anchor);
+            }
+            modalWrap.querySelector('.sfx-download-summary').textContent = links.length
+                ? links.length + (links.length === 1 ? ' source listed on this page.' : ' sources listed on this page.')
+                : isMovie ? 'Find this movie on an external download site.' : 'View this drama?s listing or search for a download source.';
+            const message = modalWrap.querySelector('#sfx-tmdb-sinflix-msg');
+            message.textContent = 'No direct download links are listed for this title on the current page. Try the searches below.';
+            message.style.display = links.length || isMovie ? 'none' : 'block';
+            const imdbId = (data.external_ids && data.external_ids.imdb_id) || data.imdb_id;
+            const showSearch = data._mediaType === 'movie' || !links.length;
+            const dramaday = modalWrap.querySelector('#sfx-tmdb-dl-dramaday');
+            const extto = modalWrap.querySelector('#sfx-tmdb-dl-extto');
+            dramaday.href = `https://dramaday.me/?s=${encodeURIComponent(title)}`;
+            extto.href = imdbId ? `https://ext.to/browse/?imdb_id=${encodeURIComponent(imdbId)}` : `https://ext.to/search/?q=${encodeURIComponent(title)}`;
+            dramaday.style.display = extto.style.display = showSearch ? 'inline-flex' : 'none';
+            modalWrap.querySelector('.sfx-download-searches').style.display = showSearch ? 'flex' : 'none';
+            modalWrap.querySelector('#sfx-tmdb-download-section').style.display = 'block';
         }
 
         async function fetchRottenTomatoesRating(title, year, isTv = true, imdbId = null, extraData = {}) {
@@ -10057,9 +10766,9 @@
                     ? `★ ${ep.vote_average.toFixed(1)} / 10`
                     : '';
                 metaRow.innerHTML = [
-                    epDate ? `<span>📅 ${escapeHtml(epDate)}</span>` : '',
-                    epRuntime ? `<span>⏱ ${escapeHtml(epRuntime)}</span>` : '',
-                    epRating ? `<span style="color: #30d158; font-weight: 700;">${escapeHtml(epRating)}</span>` : ''
+                    epDate ? `<span>${escapeHtml(epDate)}</span>` : '',
+                    epRuntime ? `<span>${escapeHtml(epRuntime)}</span>` : '',
+                    epRating ? `<span>${escapeHtml(epRating)} TMDb</span>` : ''
                 ].filter(Boolean).join('');
             }
 
@@ -10088,7 +10797,7 @@
 
             const epModal = tmdbModalEl.querySelector('#sfx-tmdb-episode-modal');
             if (epModal) {
-                epModal.classList.add('sfx-open');
+                openTextPopup(epModal);
             }
         }
 
@@ -10098,6 +10807,13 @@
             const imgView = tmdbModalEl.querySelector('#sfx-img-modal-view');
             if (imgView) {
                 imgView.src = item.fullUrl || item.url;
+                imgView.alt = `${currentMediaData ? (currentMediaData.name || currentMediaData.title || activeDramaName) : activeDramaName}, image ${activeImageIdx + 1}`;
+            }
+            const original = tmdbModalEl.querySelector('#sfx-img-original');
+            if (original) original.href = item.fullUrl || item.url;
+            for (const id of ['sfx-img-modal-prev', 'sfx-img-modal-next']) {
+                const button = tmdbModalEl.querySelector('#' + id);
+                if (button) button.disabled = activeImageList.length < 2;
             }
             const counter = tmdbModalEl.querySelector('#sfx-img-modal-counter');
             if (counter) {
@@ -10114,7 +10830,7 @@
 
             const imgModal = tmdbModalEl.querySelector('#sfx-tmdb-image-modal');
             if (imgModal) {
-                imgModal.classList.add('sfx-open');
+                openTextPopup(imgModal);
             }
         }
 
@@ -10167,6 +10883,13 @@
         function resetMediaState(modalWrap) {
             mediaRenderGeneration++;
             if (!modalWrap) return;
+            clearTimeout(mediaNoticeTimer);
+            const notice = modalWrap.querySelector('.sfx-view-toast');
+            if (notice) notice.textContent = '';
+            const details = modalWrap.querySelector('#sfx-view-details-section');
+            if (details) details.style.display = 'none';
+            const visibleCopy = modalWrap.querySelector('#sfx-view-copy');
+            if (visibleCopy) visibleCopy.disabled = false;
 
             // Immediately clear hero card backdrop to prevent flashing previous drama
             const heroCard = modalWrap.querySelector('#sfx-media-hero-card');
@@ -10271,9 +10994,9 @@
                 episodesSelector.style.display = 'none';
             }
             const epModal = modalWrap.querySelector('#sfx-tmdb-episode-modal');
-            if (epModal) epModal.classList.remove('sfx-open');
+            if (epModal) closeTextPopup(epModal);
             const imgModal = modalWrap.querySelector('#sfx-tmdb-image-modal');
-            if (imgModal) imgModal.classList.remove('sfx-open');
+            if (imgModal) closeTextPopup(imgModal);
             activeEpisodeList = [];
             activeEpisodeIdx = 0;
             activeImageList = [];
@@ -10772,16 +11495,65 @@
             return await searchPromise;
         }
 
+        function showMediaNotice(message, tone = 'info') {
+            if (!tmdbModalEl) return;
+            const notice = tmdbModalEl.querySelector('.sfx-view-toast');
+            clearTimeout(mediaNoticeTimer);
+            notice.textContent = message;
+            notice.dataset.tone = tone;
+            mediaNoticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
+        }
+
+        function isMediaMenuOpen() {
+            const menu = tmdbModalEl && tmdbModalEl.querySelector('#sfx-view-menu');
+            return !!menu && ('popover' in HTMLElement.prototype ? menu.matches(':popover-open') : menu.classList.contains('sfx-menu-open'));
+        }
+
+        function closeMediaMenu() {
+            if (!tmdbModalEl) return;
+            const menu = tmdbModalEl.querySelector('#sfx-view-menu');
+            if (isMediaMenuOpen() && 'popover' in HTMLElement.prototype) menu.hidePopover();
+            menu.classList.remove('sfx-menu-open');
+            if (!('popover' in HTMLElement.prototype)) menu.hidden = true;
+            tmdbModalEl.querySelector('#sfx-view-more').setAttribute('aria-expanded', 'false');
+        }
+
+        function closeTextPopup(dialog) {
+            if (!dialog) return;
+            dialog.classList.remove('sfx-open');
+            if (dialog.open) dialog.close();
+        }
+
+        function openTextPopup(dialog) {
+            if (!dialog) return;
+            closeMediaMenu();
+            dialog.classList.add('sfx-open');
+            if (!dialog.open) dialog.showModal();
+        }
+
+        function enableDialogLightDismiss(dialog) {
+            if ('closedBy' in HTMLDialogElement.prototype) return;
+            const outside = e => {
+                const r = dialog.getBoundingClientRect();
+                return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+            };
+            let pressedOutside = false;
+            dialog.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
+            dialog.addEventListener('pointerup', e => { if (pressedOutside && outside(e)) dialog.close(); });
+        }
+
         function createTmdbModal() {
             if (tmdbModalEl) return tmdbModalEl;
 
-            const modalWrap = document.createElement('div');
+            const modalWrap = document.createElement('dialog');
             modalWrap.id = 'sfx-tmdb-modal-backdrop';
+            modalWrap.setAttribute('aria-labelledby', 'sfx-tmdb-title');
+            modalWrap.setAttribute('closedby', 'any');
             modalWrap.innerHTML = `
-                <div class="sfx-tmdb-ambient-bg" id="sfx-tmdb-ambient-bg"></div>
-                <div class="sfx-tmdb-ambient-overlay"></div>
                 <div class="sfx-tmdb-scroll-layer" id="sfx-tmdb-scroll-layer">
-                    <div id="sfx-tmdb-modal-card" role="dialog" aria-modal="true">
+                    <div id="sfx-tmdb-modal-card">
+                        <div class="sfx-tmdb-ambient-bg" id="sfx-tmdb-ambient-bg"></div>
+                        <div class="sfx-tmdb-ambient-overlay"></div>
                         <!-- Top Header -->
                         <div class="sfx-tmdb-header">
                             <div class="sfx-tmdb-title-group">
@@ -10807,61 +11579,39 @@
                                         <svg viewBox="0 0 48 48" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M38.5 5.5h-29a4 4 0 0 0-4 4v29a4 4 0 0 0 4 4h29a4 4 0 0 0 4-4v-29a4 4 0 0 0-4-4"/><path fill="none" d="M9.5 29.591V18.396l5.604 11.208l5.604-11.191v11.191m2.382 0V18.396h2.521a4.903 4.903 0 0 1 4.903 4.904v1.4a4.903 4.903 0 0 1-4.903 4.904zm9.806-11.208v11.208H38.5"/></svg>
                                     </button>
                                 </div>
-                                <button class="sfx-tmdb-close-btn" id="sfx-tmdb-close" title="Close">
+                                <button class="sfx-view-control sfx-view-more" id="sfx-view-more" type="button" popovertarget="sfx-view-menu" title="More options" aria-label="More options" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+                                    <div class="sfx-view-menu" id="sfx-view-menu" popover="auto" aria-label="Drama actions">
+                                        <button id="sfx-view-copy-title" type="button">Copy title</button>
+                                        <button id="sfx-view-downloads" type="button">View downloads</button>
+                                        <button id="sfx-view-settings" type="button">Open Settings</button>
+                                    </div>
+                                <button class="sfx-tmdb-close-btn" id="sfx-tmdb-close" type="button" title="Close" aria-label="Close drama details" autofocus>
                                     <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                                 </button>
                             </div>
+                            <div class="sfx-view-toast" role="status" aria-live="polite"></div>
                         </div>
 
                         <div class="sfx-tmdb-divider"></div>
 
                         <!-- Scroll Body -->
                         <div class="sfx-tmdb-scroll-body">
-                            <!-- Upgraded Loading Skeleton -->
-                            <div class="sfx-tmdb-loading" id="sfx-tmdb-loading">
-                                <div class="sfx-skeleton-hero-card">
-                                    <div class="sfx-skeleton-poster">
-                                        <div class="sfx-skeleton-shimmer"></div>
-                                        <div class="sfx-skeleton-poster-icon">
-                                            <svg viewBox="0 0 24 24" width="36" height="36" fill="rgba(255,255,255,0.15)">
-                                                <path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zm-10-7h9v6h-9z"/>
-                                            </svg>
-                                        </div>
+
+                            <!-- Loading layout for media and actor profiles. -->
+                            <div class="sfx-tmdb-loading" id="sfx-tmdb-loading" role="status" aria-live="polite">
+                                <div class="sfx-load-layout" aria-hidden="true">
+                                    <div class="sfx-load-block sfx-load-poster"></div>
+                                    <div class="sfx-load-info">
+                                        <i class="sfx-load-block sfx-load-title"></i>
+                                        <i class="sfx-load-block sfx-load-line sfx-load-meta"></i>
+                                        <div class="sfx-load-chips"><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
+                                        <div class="sfx-load-ratings"><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
                                     </div>
-                                    <div class="sfx-skeleton-body">
-                                        <div class="sfx-skeleton-title-bar">
-                                            <div class="sfx-skeleton-shimmer"></div>
-                                        </div>
-                                        <div class="sfx-skeleton-meta-bar">
-                                            <div class="sfx-skeleton-shimmer"></div>
-                                        </div>
-                                        <div class="sfx-skeleton-scores-row">
-                                            <div class="sfx-skeleton-score-circle">
-                                                <div class="sfx-skeleton-shimmer"></div>
-                                            </div>
-                                            <div class="sfx-skeleton-score-pill">
-                                                <div class="sfx-skeleton-shimmer"></div>
-                                            </div>
-                                            <div class="sfx-skeleton-score-pill">
-                                                <div class="sfx-skeleton-shimmer"></div>
-                                            </div>
-                                            <div class="sfx-skeleton-trailer-pill">
-                                                <div class="sfx-skeleton-shimmer"></div>
-                                            </div>
-                                        </div>
-                                        <div class="sfx-skeleton-desc-lines">
-                                            <div class="sfx-skeleton-desc-line full"><div class="sfx-skeleton-shimmer"></div></div>
-                                            <div class="sfx-skeleton-desc-line three-quarters"><div class="sfx-skeleton-shimmer"></div></div>
-                                            <div class="sfx-skeleton-desc-line half"><div class="sfx-skeleton-shimmer"></div></div>
-                                        </div>
-                                        <div class="sfx-skeleton-status-row">
-                                            <div class="sfx-loading-pulse-ring">
-                                                <div class="sfx-loading-pulse-core"></div>
-                                            </div>
-                                            <span id="sfx-tmdb-loading-text">Fetching TheMovieDB info...</span>
-                                        </div>
-                                    </div>
+                                    <div class="sfx-load-actions"><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
+                                    <div class="sfx-load-overview"><i class="sfx-load-block sfx-load-heading"></i><i class="sfx-load-block sfx-load-line"></i><i class="sfx-load-block sfx-load-line"></i><i class="sfx-load-block sfx-load-line"></i></div>
+                                    <div class="sfx-load-cast"><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
                                 </div>
+                                <p class="sfx-load-status" id="sfx-tmdb-loading-text">Loading drama details?</p>
                             </div>
 
                             <!-- Media Content Area -->
@@ -10872,6 +11622,7 @@
                                     <div class="sfx-media-hero-overlay"></div>
                                     <div class="sfx-media-hero-body">
                                         <div class="sfx-media-poster-wrap">
+                                            <div class="sfx-media-poster-fallback" aria-hidden="true"></div>
                                             <img class="sfx-media-poster-img" id="sfx-media-poster-img" src="" alt="" />
                                         </div>
                                         <div class="sfx-media-details">
@@ -10892,7 +11643,7 @@
                                                         </svg>
                                                         <div class="sfx-user-score-val" id="sfx-user-score-val">--</div>
                                                     </div>
-                                                    <span class="sfx-user-score-lbl">User<br>Score</span>
+                                                    <span class="sfx-user-score-lbl">TMDb<br>User score</span>
                                                 </a>
 
                                                 <!-- Rotten Tomatoes (borderless) -->
@@ -10903,6 +11654,7 @@
                                                     <div class="sfx-hero-score-details">
                                                         <span class="sfx-hero-score-val" id="sfx-tmdb-rt-score">--</span>
                                                         <span class="sfx-hero-score-subval" id="sfx-tmdb-rt-subval" style="display:none;"></span>
+                                                        <span class="sfx-rating-source">Rotten Tomatoes</span>
                                                     </div>
                                                 </a>
 
@@ -10952,13 +11704,19 @@
                                                 </button>
                                             </div>
 
+                                            <div class="sfx-view-actions">
+                                                <button class="sfx-view-action" id="sfx-view-google" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>Google</button>
+                                                <button class="sfx-view-action" id="sfx-view-mdl" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 18 6M7 6h11v11"/></svg>MyDramaList</button>
+                                                <button class="sfx-view-action" id="sfx-view-copy" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 7 3-3a5 5 0 0 1 7 7l-4 4a5 5 0 0 1-7 0m5 2-3 3a5 5 0 0 1-7-7l4-4a5 5 0 0 1 7 0"/></svg><span>Copy MDL link</span></button>
+                                            </div>
                                             <div class="sfx-media-tagline" id="sfx-media-tagline" style="display: none;"></div>
 
                                             <div class="sfx-media-overview-wrap">
                                                 <h3 class="sfx-media-overview-heading">Overview</h3>
                                                 <p class="sfx-media-overview-text">
-                                                    <span id="sfx-media-overview-snippet"></span>
-                                                    <button class="sfx-media-more-btn" id="sfx-media-overview-more" style="display: none;">... MORE</button>
+                                                    <span class="sfx-overview-compact"><span id="sfx-media-overview-snippet"></span>
+                                                    <button class="sfx-media-more-btn" id="sfx-media-overview-more" style="display: none;">more</button>
+                                                    </span><span class="sfx-overview-full"></span>
                                                 </p>
                                             </div>
 
@@ -10975,6 +11733,11 @@
                                     <div class="sfx-tmdb-cast-scroll-container">
                                         <div class="sfx-tmdb-cast-list" id="sfx-tmdb-cast-list"></div>
                                     </div>
+                                </div>
+
+                                <div class="sfx-tmdb-section" id="sfx-view-details-section" style="display: none;">
+                                    <div class="sfx-tmdb-section-header"><span class="sfx-tmdb-section-title">Details</span></div>
+                                    <dl class="sfx-view-details"></dl>
                                 </div>
 
                                 <!-- Seasons Section (Shown if drama has more than Season 1) -->
@@ -11012,38 +11775,16 @@
                                     </div>
                                 </div>
 
-                                <!-- 4. Download Section -->
+                                <!-- Download sources for the current title. -->
                                 <div class="sfx-tmdb-section" id="sfx-tmdb-download-section">
-                                    <div class="sfx-tmdb-section-header">
-                                        <span class="sfx-tmdb-section-title">Download</span>
+                                    <div class="sfx-tmdb-section-header"><span class="sfx-tmdb-section-title">Downloads</span></div>
+                                    <p class="sfx-download-summary"></p>
+                                    <div class="sfx-download-sources" id="sfx-tmdb-dl-sinflix"></div>
+                                    <p id="sfx-tmdb-sinflix-msg" role="status" style="display:none"></p>
+                                    <div class="sfx-download-searches">
+                                        <a class="sfx-view-action" id="sfx-tmdb-dl-dramaday" target="_blank" rel="noopener noreferrer">Search Dramaday</a>
+                                        <a class="sfx-view-action" id="sfx-tmdb-dl-extto" target="_blank" rel="noopener noreferrer">Search Ext.to</a>
                                     </div>
-                                    <div class="sfx-tmdb-download-grid">
-                                        <a class="sfx-tmdb-download-card sfx-dl-card-sinflix" id="sfx-tmdb-dl-sinflix" role="button" tabindex="0" title="Go to drama on rentry.co/sin0flix">
-                                            <div class="sfx-dl-icon-badge" style="background: rgba(48, 209, 88, 0.15); border: 1px solid rgba(48, 209, 88, 0.35); color: #30d158;">SX</div>
-                                            <div class="sfx-dl-info">
-                                                <span class="sfx-dl-name">rentry.co/sin0flix</span>
-                                                <span class="sfx-dl-desc">On-page releases & download links</span>
-                                            </div>
-                                            <span class="sfx-dl-arrow">↓</span>
-                                        </a>
-                                        <a class="sfx-tmdb-download-card" id="sfx-tmdb-dl-dramaday" target="_blank" rel="noopener noreferrer" title="Search on dramaday.me">
-                                            <div class="sfx-dl-icon-badge" style="background: rgba(255, 69, 58, 0.15); color: #ff453a;">DD</div>
-                                            <div class="sfx-dl-info">
-                                                <span class="sfx-dl-name">dramaday.me</span>
-                                                <span class="sfx-dl-desc">Direct download links & batches</span>
-                                            </div>
-                                            <span class="sfx-dl-arrow">↗</span>
-                                        </a>
-                                        <a class="sfx-tmdb-download-card" id="sfx-tmdb-dl-extto" target="_blank" rel="noopener noreferrer" title="Search on ext.to">
-                                            <div class="sfx-dl-icon-badge" style="background: rgba(10, 132, 255, 0.15); color: #0a84ff;">XT</div>
-                                            <div class="sfx-dl-info">
-                                                <span class="sfx-dl-name">ext.to</span>
-                                                <span class="sfx-dl-desc">Torrents & magnet releases</span>
-                                            </div>
-                                            <span class="sfx-dl-arrow">↗</span>
-                                        </a>
-                                    </div>
-                                    <div class="sfx-tmdb-sinflix-msg" id="sfx-tmdb-sinflix-msg" style="display: none;"></div>
                                 </div>
 
                                 <!-- Recommendations / Suggestions Section (Korean only) -->
@@ -11128,15 +11869,15 @@
                 </div>
 
                 <!-- Apple TV+ Style Person Biography Pop-up Modal -->
-                <div class="sfx-tmdb-bio-modal-backdrop" id="sfx-tmdb-bio-modal">
-                    <div class="sfx-tmdb-bio-modal-card">
-                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-bio-close" title="Close">
+                <dialog class="sfx-text-dialog" id="sfx-tmdb-bio-modal" closedby="any" aria-labelledby="sfx-tmdb-bio-title">
+                    <div class="sfx-text-card">
+                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-bio-close" type="button" title="Close biography" aria-label="Close biography" autofocus>
                             <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                         </button>
                         <h3 class="sfx-tmdb-bio-title" id="sfx-tmdb-bio-title"></h3>
                         <div class="sfx-tmdb-bio-content" id="sfx-tmdb-bio-content"></div>
                     </div>
-                </div>
+                </dialog>
 
                 <!-- Play Trailer Pop-up Modal (Borderless, Video Only) -->
                 <div class="sfx-tmdb-trailer-modal-backdrop" id="sfx-tmdb-trailer-modal">
@@ -11149,21 +11890,21 @@
                 </div>
 
                 <!-- Media Overview Pop-up Modal -->
-                <div class="sfx-tmdb-bio-modal-backdrop" id="sfx-tmdb-synopsis-modal">
-                    <div class="sfx-tmdb-bio-modal-card">
-                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-synopsis-close" title="Close">
+                <dialog class="sfx-text-dialog" id="sfx-tmdb-synopsis-modal" closedby="any" aria-labelledby="sfx-tmdb-synopsis-title">
+                    <div class="sfx-text-card">
+                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-synopsis-close" type="button" title="Close overview" aria-label="Close overview" autofocus>
                             <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                         </button>
                         <h3 class="sfx-tmdb-bio-title" id="sfx-tmdb-synopsis-title"></h3>
                         <div class="sfx-tmdb-bio-content" id="sfx-tmdb-synopsis-content"></div>
                     </div>
-                </div>
+                </dialog>
 
                 <!-- Episode Detail Pop-up Modal -->
-                <div class="sfx-tmdb-episode-modal-backdrop" id="sfx-tmdb-episode-modal">
-                    <div class="sfx-tmdb-episode-modal-card">
+                <dialog class="sfx-media-dialog sfx-episode-dialog" id="sfx-tmdb-episode-modal" closedby="any" aria-labelledby="sfx-ep-modal-title">
+                    <div class="sfx-episode-detail">
                         <div class="sfx-ep-modal-banner" id="sfx-ep-modal-banner">
-                            <button class="sfx-ep-modal-close" id="sfx-ep-modal-close" title="Close">
+                            <button class="sfx-media-close" id="sfx-ep-modal-close" type="button" title="Close episode" aria-label="Close episode" autofocus>
                                 <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                             </button>
                             <img class="sfx-ep-modal-banner-img" id="sfx-ep-modal-banner-img" src="" alt="Episode Still" />
@@ -11177,27 +11918,101 @@
                             <p class="sfx-ep-modal-desc" id="sfx-ep-modal-desc"></p>
                         </div>
                         <div class="sfx-ep-modal-footer">
-                            <button class="sfx-ep-nav-btn" id="sfx-ep-modal-prev">‹ Previous Episode</button>
-                            <button class="sfx-ep-nav-btn" id="sfx-ep-modal-next">Next Episode ›</button>
+                            <button class="sfx-view-action" id="sfx-ep-modal-prev" type="button">Previous episode</button>
+                            <button class="sfx-view-action" id="sfx-ep-modal-next" type="button">Next episode</button>
                         </div>
                     </div>
-                </div>
+                </dialog>
 
                 <!-- Image Lightbox Pop-up Modal -->
-                <div class="sfx-tmdb-image-modal-backdrop" id="sfx-tmdb-image-modal">
-                    <div class="sfx-tmdb-image-modal-card">
-                        <button class="sfx-img-modal-close" id="sfx-img-modal-close" title="Close">
+                <dialog class="sfx-media-dialog sfx-image-dialog" id="sfx-tmdb-image-modal" closedby="any" aria-labelledby="sfx-image-dialog-title">
+                    <div class="sfx-image-toolbar">
+                        <h3 id="sfx-image-dialog-title">Images</h3>
+                        <span class="sfx-image-counter" id="sfx-img-modal-counter" aria-live="polite"></span>
+                        <button class="sfx-media-close" id="sfx-img-modal-close" type="button" title="Close image" aria-label="Close image" autofocus>
                             <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                         </button>
-                        <button class="sfx-img-nav-arrow sfx-img-prev" id="sfx-img-modal-prev" title="Previous Image">‹</button>
-                        <img class="sfx-img-modal-view" id="sfx-img-modal-view" src="" alt="Full Image" />
-                        <button class="sfx-img-nav-arrow sfx-img-next" id="sfx-img-modal-next" title="Next Image">›</button>
-                        <span class="sfx-img-modal-counter" id="sfx-img-modal-counter"></span>
                     </div>
-                </div>
+                    <div class="sfx-image-stage"><img id="sfx-img-modal-view" alt="" /></div>
+                    <div class="sfx-image-footer">
+                        <button class="sfx-view-action" id="sfx-img-modal-prev" type="button">Previous image</button>
+                        <a class="sfx-view-action" id="sfx-img-original" target="_blank" rel="noopener noreferrer">Open original</a>
+                        <button class="sfx-view-action" id="sfx-img-modal-next" type="button">Next image</button>
+                    </div>
+                </dialog>
             `;
             document.body.appendChild(modalWrap);
             tmdbModalEl = modalWrap;
+
+            const menu = modalWrap.querySelector('#sfx-view-menu');
+            const moreButton = modalWrap.querySelector('#sfx-view-more');
+            const positionMenu = () => {
+                const trigger = moreButton.getBoundingClientRect();
+                menu.style.left = '0px';
+                menu.style.top = '0px';
+                const origin = menu.getBoundingClientRect();
+                menu.style.left = `${Math.max(8, Math.min(trigger.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) - origin.left}px`;
+                menu.style.top = `${Math.max(8, Math.min(trigger.bottom + 8, innerHeight - menu.offsetHeight - 8)) - origin.top}px`;
+            };
+            if ('popover' in HTMLElement.prototype) {
+                menu.addEventListener('toggle', e => {
+                    moreButton.setAttribute('aria-expanded', String(e.newState === 'open'));
+                    if (e.newState === 'open') positionMenu();
+                });
+            } else {
+                // Keep the same simple action group usable without native Popover support.
+                menu.removeAttribute('popover');
+                menu.hidden = true;
+                moreButton.removeAttribute('popovertarget');
+                moreButton.addEventListener('click', () => {
+                    const open = !isMediaMenuOpen();
+                    menu.hidden = !open;
+                    menu.classList.toggle('sfx-menu-open', open);
+                    moreButton.setAttribute('aria-expanded', String(open));
+                    if (open) positionMenu();
+                });
+                document.addEventListener('pointerdown', e => {
+                    if (!menu.contains(e.target) && !moreButton.contains(e.target)) closeMediaMenu();
+                });
+            }
+            menu.addEventListener('click', e => { if (e.target.closest('button')) closeMediaMenu(); });
+            modalWrap.querySelector('#sfx-tmdb-scroll-layer').addEventListener('scroll', closeMediaMenu, { passive: true });
+            window.addEventListener('resize', closeMediaMenu, { passive: true });
+            for (const dialog of modalWrap.querySelectorAll('.sfx-text-dialog, .sfx-media-dialog')) {
+                enableDialogLightDismiss(dialog);
+                dialog.addEventListener('close', () => { if (!dialog.open) dialog.classList.remove('sfx-open'); });
+            }
+
+            modalWrap.querySelector('#sfx-view-google').addEventListener('click', () => modalWrap.querySelector('#sfx-hero-google-btn').click());
+            modalWrap.querySelector('#sfx-view-mdl').addEventListener('click', () => modalWrap.querySelector('#sfx-hero-mdl-visit').click());
+            modalWrap.querySelector('#sfx-view-copy').addEventListener('click', () => modalWrap.querySelector('#sfx-hero-mdl-copy').click());
+            modalWrap.querySelector('#sfx-view-copy-title').addEventListener('click', () => {
+                modalWrap.querySelector('#sfx-tmdb-copy-btn').click();
+                closeMediaMenu();
+                showMediaNotice('Title copied', 'success');
+            });
+            modalWrap.querySelector('#sfx-view-downloads').addEventListener('click', () => {
+                closeMediaMenu();
+                if (activeTmdbIsPerson) goBackTmdb();
+                modalWrap.querySelector('#sfx-tmdb-download-section').scrollIntoView({ block: 'start' });
+            });
+            modalWrap.querySelector('#sfx-view-settings').addEventListener('click', () => modalWrap.querySelector('#sfx-tmdb-modal-settings-btn').click());
+            const trailerAction = modalWrap.querySelector('#sfx-play-trailer-btn');
+            trailerAction.classList.add('sfx-view-action', 'sfx-view-play');
+            trailerAction.setAttribute('aria-label', 'Play trailer');
+            trailerAction.querySelector('span').hidden = true;
+            modalWrap.querySelector('.sfx-view-actions').prepend(trailerAction);
+
+            // Native modality handles focus and inertness. Cancel first dismisses any child viewer.
+            modalWrap.addEventListener('cancel', e => {
+                e.preventDefault();
+                onTmdbKeydown({ key: 'Escape' });
+            });
+            modalWrap.addEventListener('close', () => {
+                // A close event can be queued while a new title is already opening.
+                if (!modalWrap.open) closeTmdbModal();
+            });
+            enableDialogLightDismiss(modalWrap);
 
             // Events inside modal
             const backBtn = modalWrap.querySelector('#sfx-tmdb-back-btn');
@@ -11211,16 +12026,6 @@
                 e.stopPropagation();
                 closeTmdbModal();
             });
-
-            const scrollLayer = modalWrap.querySelector('#sfx-tmdb-scroll-layer');
-
-            // Sticky header scroll listener for transitions
-            if (scrollLayer) {
-                scrollLayer.addEventListener('scroll', () => {
-                    const isScrolled = scrollLayer.scrollTop > 75;
-                    modalWrap.classList.toggle('sfx-header-scrolled', isScrolled);
-                }, { passive: true });
-            }
 
             // Horizontal mouse wheel scrolling for galleries and horizontal credit lists
             // Only convert deltaY to horizontal scroll if Shift is pressed so normal vertical page scroll is NEVER trapped
@@ -11268,6 +12073,7 @@
                     closeTmdbModal();
                     const islandWrap = document.getElementById('sfx-island-wrap');
                     if (islandWrap) {
+                        openSettingsDialog('tmdb');
                         islandWrap.classList.add('sfx-settings-open');
                         islandWrap.classList.remove('sfx-collapsed');
                         const tmdbGroup = islandWrap.querySelector('#sfx-settings-group-tmdb');
@@ -11345,7 +12151,7 @@
 
                     // If TV show has 2 or more seasons, do not allow to copy the link in MyDramaList
                     if (isMultiSeasonTv(currentMediaData)) {
-                        showProgressIsland('Copy disabled: TV show has 2 or more seasons', 'error');
+                        showMediaNotice('Choose the exact season on MyDramaList before copying its link.', 'error');
                         return;
                     }
 
@@ -11361,20 +12167,29 @@
                         if (ym) year = ym[1];
                     }
 
-                    showProgressIsland('Searching MyDramaList...', 'progress');
+                    const generation = mediaRenderGeneration;
+                    const isCurrent = () => generation === mediaRenderGeneration && modalWrap.classList.contains('sfx-open');
+                    const visibleCopy = modalWrap.querySelector('#sfx-view-copy');
+                    visibleCopy.disabled = true;
+                    showMediaNotice('Finding MyDramaList link…', 'progress');
 
                     try {
                         const res = await resolveMdlDrama(title, year, currentMediaData ? currentMediaData.id : null, currentMediaData);
+                        if (!isCurrent()) return;
                         const target = res && (res.matched || res.firstResult);
                         if (target && target.url) {
-                            copyTextToClipboard(target.url);
-                            showProgressIsland('Copied drama link!', 'success');
+                            if (typeof GM_setClipboard !== 'undefined') await GM_setClipboard(target.url, 'text');
+                            else if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(target.url);
+                            else if (!copyTextToClipboard(target.url)) throw new Error('Clipboard unavailable');
+                            if (isCurrent()) showMediaNotice('MyDramaList link copied', 'success');
                         } else {
-                            showProgressIsland('No matching drama found on MyDramaList', 'error');
+                            showMediaNotice('No matching drama found on MyDramaList', 'error');
                         }
                     } catch (err) {
                         console.error('[SinFlix] MDL copy error:', err);
-                        showProgressIsland('Failed to find drama on MyDramaList', 'error');
+                        if (isCurrent()) showMediaNotice('Couldn’t copy the link. Open MyDramaList to try again.', 'error');
+                    } finally {
+                        if (isCurrent()) visibleCopy.disabled = false;
                     }
                 });
             }
@@ -11459,14 +12274,14 @@
             if (bioMoreBtn && bioModal) {
                 bioMoreBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    bioModal.classList.add('sfx-open');
+                    openTextPopup(bioModal);
                 });
             }
 
             if (bioCloseBtn && bioModal) {
                 bioCloseBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    bioModal.classList.remove('sfx-open');
+                    closeTextPopup(bioModal);
                 });
             }
 
@@ -11474,7 +12289,7 @@
                 bioModal.addEventListener('click', (e) => {
                     if (e.target === bioModal) {
                         e.stopPropagation();
-                        bioModal.classList.remove('sfx-open');
+                        closeTextPopup(bioModal);
                     }
                 });
             }
@@ -11503,14 +12318,14 @@
             if (synopsisClose && synopsisModal) {
                 synopsisClose.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    synopsisModal.classList.remove('sfx-open');
+                    closeTextPopup(synopsisModal);
                 });
             }
             if (synopsisModal) {
                 synopsisModal.addEventListener('click', (e) => {
                     if (e.target === synopsisModal) {
                         e.stopPropagation();
-                        synopsisModal.classList.remove('sfx-open');
+                        closeTextPopup(synopsisModal);
                     }
                 });
             }
@@ -11524,14 +12339,14 @@
             if (epModalClose && epModal) {
                 epModalClose.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    epModal.classList.remove('sfx-open');
+                    closeTextPopup(epModal);
                 });
             }
             if (epModal) {
                 epModal.addEventListener('click', (e) => {
                     if (e.target === epModal) {
                         e.stopPropagation();
-                        epModal.classList.remove('sfx-open');
+                        closeTextPopup(epModal);
                     }
                 });
             }
@@ -11563,14 +12378,14 @@
             if (imgModalClose && imgModal) {
                 imgModalClose.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    imgModal.classList.remove('sfx-open');
+                    closeTextPopup(imgModal);
                 });
             }
             if (imgModal) {
                 imgModal.addEventListener('click', (e) => {
                     if (e.target === imgModal) {
                         e.stopPropagation();
-                        imgModal.classList.remove('sfx-open');
+                        closeTextPopup(imgModal);
                     }
                 });
             }
@@ -11593,62 +12408,22 @@
                 });
             }
 
-            // SinFlix download option (rentry.co/sin0flix)
-            const dlSinflix = modalWrap.querySelector('#sfx-tmdb-dl-sinflix');
-            const sinflixMsg = modalWrap.querySelector('#sfx-tmdb-sinflix-msg');
-            if (dlSinflix) {
-                const handleGoToDrama = (e) => {
-                    if (e) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                    }
-                    const targetTitle = currentMediaData ? (currentMediaData.name || currentMediaData.title || activeDramaName) : activeDramaName;
-                    const found = findDramaOnSinFlix(targetTitle);
-                    if (found) {
-                        closeTmdbModal();
-                        setTimeout(() => {
-                            found.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            found.classList.add('sfx-drama-spotlight');
-                            setTimeout(() => {
-                                found.classList.remove('sfx-drama-spotlight');
-                            }, 2600);
-                        }, 120);
-                    } else {
-                        const onSinflix = window.location.href.includes('rentry.co/sin-flix') || window.location.href.includes('rentry.co/sin0flix') || window.location.href.includes('text.is/Sinflix');
-                        if (!onSinflix) {
-                            window.open('https://rentry.co/sin0flix', '_blank', 'noopener,noreferrer');
-                        } else if (sinflixMsg) {
-                            sinflixMsg.textContent = '⚠️ Drama not found on current page';
-                            sinflixMsg.style.display = 'block';
-                            setTimeout(() => {
-                                sinflixMsg.style.display = 'none';
-                            }, 4000);
-                        }
-                    }
-                };
-
-                dlSinflix.addEventListener('click', handleGoToDrama);
-                dlSinflix.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleGoToDrama(e);
-                    }
-                });
-            }
-
             return modalWrap;
         }
 
         function onTmdbKeydown(e) {
             if (e.key === 'Escape') {
+                // The native cancel event handles Escape once, including nested overlays.
+                if (e.type === 'keydown') return;
+                if (isMediaMenuOpen()) { closeMediaMenu(); return; }
                 const imgModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-image-modal') : null;
                 if (imgModal && imgModal.classList.contains('sfx-open')) {
-                    imgModal.classList.remove('sfx-open');
+                    closeTextPopup(imgModal);
                     return;
                 }
                 const epModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-episode-modal') : null;
                 if (epModal && epModal.classList.contains('sfx-open')) {
-                    epModal.classList.remove('sfx-open');
+                    closeTextPopup(epModal);
                     return;
                 }
                 const trailerModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-trailer-modal') : null;
@@ -11658,12 +12433,12 @@
                 }
                 const synopsisModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-synopsis-modal') : null;
                 if (synopsisModal && synopsisModal.classList.contains('sfx-open')) {
-                    synopsisModal.classList.remove('sfx-open');
+                    closeTextPopup(synopsisModal);
                     return;
                 }
                 const bioModal = tmdbModalEl ? tmdbModalEl.querySelector('#sfx-tmdb-bio-modal') : null;
                 if (bioModal && bioModal.classList.contains('sfx-open')) {
-                    bioModal.classList.remove('sfx-open');
+                    closeTextPopup(bioModal);
                     return;
                 }
                 closeTmdbModal();
@@ -11698,6 +12473,7 @@
 
         function closeTmdbModal() {
             if (!tmdbModalEl || !tmdbModalEl.classList.contains('sfx-open')) return;
+            closeMediaMenu();
 
             stopTmdbMedia();
             resetMediaState(tmdbModalEl);
@@ -11710,23 +12486,23 @@
                 if (mediaRenderGeneration !== closingGeneration) return;
                 tmdbModalEl.classList.remove('sfx-open', 'sfx-closing', 'sfx-actor-mode', 'sfx-header-scrolled', 'sfx-loading');
                 const bioModal = tmdbModalEl.querySelector('#sfx-tmdb-bio-modal');
-                if (bioModal) bioModal.classList.remove('sfx-open');
+                if (bioModal) closeTextPopup(bioModal);
                 const synopsisModal = tmdbModalEl.querySelector('#sfx-tmdb-synopsis-modal');
-                if (synopsisModal) synopsisModal.classList.remove('sfx-open');
+                if (synopsisModal) closeTextPopup(synopsisModal);
                 const trailerModal = tmdbModalEl.querySelector('#sfx-tmdb-trailer-modal');
                 if (trailerModal) trailerModal.classList.remove('sfx-open');
                 const epModal = tmdbModalEl.querySelector('#sfx-tmdb-episode-modal');
-                if (epModal) epModal.classList.remove('sfx-open');
+                if (epModal) closeTextPopup(epModal);
                 const imgModal = tmdbModalEl.querySelector('#sfx-tmdb-image-modal');
-                if (imgModal) imgModal.classList.remove('sfx-open');
+                if (imgModal) closeTextPopup(imgModal);
                 resetMediaState(tmdbModalEl);
-                document.body.style.overflow = '';
-                document.documentElement.style.overflow = '';
+                if (tmdbModalEl.open) tmdbModalEl.close();
             }, 280);
         }
 
         async function loadAndRenderPersonView(personId, personName) {
             const modalWrap = createTmdbModal();
+            modalWrap.dataset.loadingView = 'person';
             stopTmdbMedia();
             mediaRenderGeneration++;
             const loadGeneration = mediaRenderGeneration;
@@ -11834,13 +12610,26 @@
             emptyEl.style.display = 'none';
             personViewEl.style.display = 'flex';
 
-            // Profile photo (140px circular)
+            // Eagerly load the actual portrait inside a circular clipping surface.
             const photoWrap = modalWrap.querySelector('#sfx-person-photo-wrap');
+            photoWrap.replaceChildren();
+            photoWrap.setAttribute('role', 'img');
+            photoWrap.setAttribute('aria-label', `${personData.name} profile portrait`);
+            const avatarFallback = document.createElement('span');
+            avatarFallback.className = 'sfx-person-avatar-fallback';
+            avatarFallback.setAttribute('aria-hidden', 'true');
+            avatarFallback.textContent = getInitials(personData.name);
+            photoWrap.appendChild(avatarFallback);
             if (personData.profile_path) {
-                const photoUrl = `https://image.tmdb.org/t/p/w300${personData.profile_path}`;
-                photoWrap.innerHTML = `<img class="sfx-person-photo" src="${photoUrl}" alt="${escapeHtml(personData.name)}" loading="lazy" />`;
-            } else {
-                photoWrap.innerHTML = `<div class="sfx-person-photo" style="display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.4);font-size:48px;">👤</div>`;
+                const portrait = new Image();
+                portrait.className = 'sfx-person-photo';
+                portrait.alt = '';
+                portrait.setAttribute('aria-hidden', 'true');
+                portrait.decoding = 'async';
+                portrait.loading = 'eager';
+                portrait.onerror = () => portrait.remove();
+                portrait.src = `https://image.tmdb.org/t/p/h632${personData.profile_path}`;
+                photoWrap.appendChild(portrait);
             }
 
             // Name
@@ -11876,7 +12665,7 @@
             const bioTitle = modalWrap.querySelector('#sfx-tmdb-bio-title');
             const bioContent = modalWrap.querySelector('#sfx-tmdb-bio-content');
 
-            if (bioModal) bioModal.classList.remove('sfx-open');
+            if (bioModal) closeTextPopup(bioModal);
             if (bioTitle) bioTitle.textContent = personData.name;
 
             const fullBio = (personData.biography || '').trim();
@@ -11993,6 +12782,7 @@
 
         async function loadMediaById(mediaId, mediaType = 'tv') {
             const modalWrap = createTmdbModal();
+            modalWrap.dataset.loadingView = 'media';
             stopTmdbMedia();
 
             // Push current state onto navigation stack
@@ -12108,8 +12898,7 @@
             contentEl.style.display = 'flex';
             if (sinflixMsg) sinflixMsg.style.display = 'none';
 
-            // In TV and Movie view, the backdrop is rendered strictly inside .sfx-media-hero-card.
-            // Ambient background is deactivated to completely prevent any backdrop bleed around the card.
+            // A restrained artwork tint stays behind the top of the popup.
             const ambientBg = modalWrap.querySelector('#sfx-tmdb-ambient-bg');
             if (ambientBg) {
                 ambientBg.style.backgroundImage = 'none';
@@ -12129,6 +12918,10 @@
                     bgPreload.onload = () => {
                         if (isCurrent()) {
                             heroBg.style.backgroundImage = `url("${bgUrl}")`;
+                            if (ambientBg) {
+                                ambientBg.style.backgroundImage = `url("${bgUrl}")`;
+                                ambientBg.classList.add('sfx-active');
+                            }
                         }
                     };
                     bgPreload.src = bgUrl;
@@ -12164,6 +12957,8 @@
                 }
             }
 
+            modalWrap.querySelector('.sfx-media-poster-fallback').textContent = title;
+
             // Hero Title & Year
             const heroTitleEl = modalWrap.querySelector('#sfx-media-hero-title');
             const heroYearEl = modalWrap.querySelector('#sfx-media-hero-year');
@@ -12172,16 +12967,13 @@
                 heroTitleEl.title = title;
             }
             if (heroYearEl) {
-                heroYearEl.textContent = year ? `(${year})` : '';
+                heroYearEl.textContent = year;
             }
 
-            // Single-line Metadata: Genres · Episodes/Runtime · Status
+            // Genre line and compact metadata chips, matching the preview prototype.
             const metaLineEl = modalWrap.querySelector('#sfx-media-meta-line');
             if (metaLineEl) {
                 const metaParts = [];
-                if (data.genres && Array.isArray(data.genres) && data.genres.length > 0) {
-                    metaParts.push(data.genres.map(g => g.name).join(', '));
-                }
                 if (data.number_of_episodes) {
                     metaParts.push(`${data.number_of_episodes} eps`);
                 } else if (data.runtime) {
@@ -12192,7 +12984,9 @@
                 if (data.status) {
                     metaParts.push(data.status);
                 }
-                metaLineEl.innerHTML = metaParts.map(p => `<span>${escapeHtml(p)}</span>`).join('<span class="sfx-meta-bullet">·</span>');
+                if (data.original_language === 'ko') metaParts.push(isMovie ? 'Korean movie' : 'K-Drama');
+                const genres = (data.genres || []).map(g => escapeHtml(g.name)).join(' · ');
+                metaLineEl.innerHTML = `<div>${genres}</div><div class="sfx-media-chips">${metaParts.map(p => `<span>${escapeHtml(p)}</span>`).join('')}</div>`;
             }
 
             // 2. TMDB User Score (hidden when TMDB has no score or votes)
@@ -12250,6 +13044,9 @@
             const heroMdlCopy = modalWrap.querySelector('#sfx-hero-mdl-copy');
             const heroMdlVisit = modalWrap.querySelector('#sfx-hero-mdl-visit');
             const isMultiSeason = isMultiSeasonTv(data);
+            const visibleCopy = modalWrap.querySelector('#sfx-view-copy');
+            visibleCopy.setAttribute('aria-disabled', String(isMultiSeason));
+            visibleCopy.title = isMultiSeason ? 'Choose the exact season on MyDramaList before copying its link' : 'Copy MyDramaList link';
             if (heroMdlCopy) {
                 if (isMultiSeason) {
                     heroMdlCopy.classList.add('sfx-disabled');
@@ -12284,6 +13081,7 @@
             const snippetEl = modalWrap.querySelector('#sfx-media-overview-snippet');
             const moreBtn = modalWrap.querySelector('#sfx-media-overview-more');
             const overviewText = data.overview ? data.overview.trim() : 'No overview available for this title.';
+            modalWrap.querySelector('.sfx-overview-full').textContent = overviewText;
             const OVERVIEW_LIMIT = 240;
 
             if (overviewText.length > OVERVIEW_LIMIT) {
@@ -12298,7 +13096,7 @@
                         const synopsisContent = modalWrap.querySelector('#sfx-tmdb-synopsis-content');
                         if (synopsisTitle) synopsisTitle.textContent = title;
                         if (synopsisContent) synopsisContent.textContent = overviewText;
-                        if (synopsisModal) synopsisModal.classList.add('sfx-open');
+                        if (synopsisModal) openTextPopup(synopsisModal);
                     };
                 }
             } else {
@@ -12332,7 +13130,22 @@
                 crewEl.style.display = crewHtml ? 'flex' : 'none';
             }
 
-            // 7. Cast & Crew (Top Cast with 80px circular avatars & initials fallback)
+            // Full-window metadata uses real values only; the compact view ends after cast.
+            const detailRows = [];
+            const directors = ((data.credits && data.credits.crew) || []).filter(c => c.job === 'Director').map(c => c.name);
+            const creators = (data.created_by || []).map(c => c.name);
+            if (directors.length) detailRows.push(['Director', directors.join(', ')]);
+            else if (creators.length) detailRows.push(['Creator', creators.join(', ')]);
+            if (data.genres && data.genres.length) detailRows.push(['Genres', data.genres.map(g => g.name).join(', ')]);
+            if (data.number_of_episodes) detailRows.push(['Episodes', String(data.number_of_episodes)]);
+            if (data.runtime) detailRows.push(['Runtime', `${data.runtime} min`]);
+            if (data.status) detailRows.push(['Status', data.status]);
+            if (releaseDate) detailRows.push([isMovie ? 'Released' : 'First aired', releaseDate]);
+            const detailSection = modalWrap.querySelector('#sfx-view-details-section');
+            detailSection.querySelector('dl').innerHTML = detailRows.map(([key, value]) => `<div><dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
+            detailSection.style.display = detailRows.length ? 'block' : 'none';
+
+            // 7. Cast & Crew, with rounded portraits and initials when no photo is available.
             const castSection = modalWrap.querySelector('#sfx-tmdb-cast-section');
             const castListEl = modalWrap.querySelector('#sfx-tmdb-cast-list');
             const cast = (data.credits && data.credits.cast) ? data.credits.cast : [];
@@ -12346,7 +13159,7 @@
                         ? `<img class="sfx-tmdb-cast-photo" src="${photoUrl}" alt="${escapeHtml(c.name)}" loading="lazy" />`
                         : `<div class="sfx-tmdb-cast-photo" style="background: ${initialsBg};">${initials}</div>`;
                     return `
-                        <div class="sfx-tmdb-cast-item" data-person-id="${c.id}" data-person-name="${escapeHtml(c.name)}" title="${escapeHtml(c.name)} as ${escapeHtml(c.character || 'Cast')}">
+                        <div class="sfx-tmdb-cast-item" role="button" tabindex="0" data-person-id="${c.id}" data-person-name="${escapeHtml(c.name)}" title="${escapeHtml(c.name)} as ${escapeHtml(c.character || 'Cast')}">
                             ${avatarTag}
                             <span class="sfx-tmdb-cast-name">${escapeHtml(c.name)}</span>
                             <span class="sfx-tmdb-cast-char">${escapeHtml(c.character || '')}</span>
@@ -12432,10 +13245,10 @@
 
             if (imagesToShow.length > 0) {
                 galleryEl.innerHTML = imagesToShow.map((imgItem, idx) => `
-                    <img class="sfx-tmdb-gallery-item" data-img-idx="${idx}" src="${imgItem.url}" alt="${escapeHtml(title)}" title="Click to view full image" loading="lazy" />
+                    <button class="sfx-gallery-button" data-img-idx="${idx}" type="button" aria-label="View image ${idx + 1} of ${escapeHtml(title)}" aria-haspopup="dialog"><img src="${imgItem.url}" alt="${escapeHtml(title)}, image ${idx + 1}" loading="lazy" /></button>
                 `).join('');
 
-                galleryEl.querySelectorAll('.sfx-tmdb-gallery-item').forEach(imgEl => {
+                galleryEl.querySelectorAll('.sfx-gallery-button').forEach(imgEl => {
                     imgEl.addEventListener('click', (e) => {
                         e.stopPropagation();
                         const idx = parseInt(imgEl.getAttribute('data-img-idx'), 10) || 0;
@@ -12655,39 +13468,9 @@
                 if (recsSection) recsSection.style.display = 'none';
             }
 
-            // 9. Download Section:
-            // For drama: do not show dramaday and ext.to (only show rentry.co/sin0flix)
-            // For movies: show only dramaday and ext.to with imdb_id browse link (do not show sinflix)
+            // Open actual listing links instead of scrolling to the title.
             const imdbId = (data.external_ids && data.external_ids.imdb_id) || data.imdb_id || null;
-            const downloadSection = modalWrap.querySelector('#sfx-tmdb-download-section');
-            if (downloadSection) {
-                downloadSection.style.display = 'block';
-                const dlSinflix = modalWrap.querySelector('#sfx-tmdb-dl-sinflix');
-                const dlDramaday = modalWrap.querySelector('#sfx-tmdb-dl-dramaday');
-                const dlExtto = modalWrap.querySelector('#sfx-tmdb-dl-extto');
-
-                if (isMovie) {
-                    // Movies: show only other 2 options (dramaday and ext.to), do not show sinflix
-                    if (dlSinflix) dlSinflix.style.display = 'none';
-                    if (dlDramaday) {
-                        dlDramaday.style.display = 'flex';
-                        dlDramaday.href = `https://dramaday.me/?s=${encodeURIComponent(title)}`;
-                    }
-                    if (dlExtto) {
-                        dlExtto.style.display = 'flex';
-                        if (imdbId) {
-                            dlExtto.href = `https://ext.to/browse/?imdb_id=${encodeURIComponent(imdbId)}`;
-                        } else {
-                            dlExtto.href = `https://ext.to/search/?q=${encodeURIComponent(title)}`;
-                        }
-                    }
-                } else {
-                    // Drama: do not show dramaday and ext.to, show only rentry.co/sin0flix
-                    if (dlSinflix) dlSinflix.style.display = 'flex';
-                    if (dlDramaday) dlDramaday.style.display = 'none';
-                    if (dlExtto) dlExtto.style.display = 'none';
-                }
-            }
+            renderDownloadOptions(data);
 
             // 10. Async Fetch RT and IMDb Ratings (Borderless Badges)
             const rtScoreEl = modalWrap.querySelector('#sfx-tmdb-rt-score');
@@ -12762,6 +13545,7 @@
 
         async function openTmdbModal(dramaName) {
             const modalWrap = createTmdbModal();
+            modalWrap.dataset.loadingView = 'media';
             activeDramaName = dramaName;
             activeTmdbCopyText = dramaName;
 
@@ -12776,9 +13560,8 @@
             resetMediaState(modalWrap);
             const loadGeneration = mediaRenderGeneration;
 
-            // Lock body & html scroll
-            document.body.style.overflow = 'hidden';
-            document.documentElement.style.overflow = 'hidden';
+            // Reuse one complete scrollable popup for every title.
+            closeMediaMenu();
 
             // Keydown listener
             window.addEventListener('keydown', onTmdbKeydown);
@@ -12810,6 +13593,7 @@
             // Open smoothly
             modalWrap.classList.remove('sfx-closing');
             modalWrap.classList.add('sfx-open');
+            if (!modalWrap.open) modalWrap.showModal();
 
             const { readToken, apiKey } = getTmdbCredentials();
             if (!readToken && !apiKey) {
@@ -12840,11 +13624,25 @@
             }
         }
 
+        document.addEventListener('keydown', (e) => {
+            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sfx-drama-title, .sfx-tmdb-cast-item, .sfx-episode-card')) {
+                e.preventDefault();
+                e.target.click();
+            }
+        });
+
         // Click handler to open the options popover or TheMovieDB modal when title is clicked
         document.addEventListener('click', (e) => {
             const titleEl = e.target.closest('.sfx-drama-title');
+            const toggledTitle = pointerToggleTitle;
+            pointerToggleTitle = null;
             if (titleEl) {
                 e.stopPropagation();
+                if (!getSetting('sfx-tmdb-enabled', false) && ((isTitlePopoverOpen() && popoverTrigger === titleEl) || (e.detail > 0 && toggledTitle === titleEl))) {
+                    hidePopover(true);
+                    return;
+                }
+                if (isTitlePopoverOpen()) hidePopover();
                 activeDramaName = titleEl.getAttribute('data-name');
                 activeDramaElement = titleEl;
 
@@ -12854,33 +13652,7 @@
                     return;
                 }
 
-                const titleLabel = popover.querySelector('.sfx-popover-title');
-                if (titleLabel) {
-                    titleLabel.textContent = activeDramaName;
-                    titleLabel.title = activeDramaName;
-                }
-
-                popover.style.display = 'flex';
-                setTimeout(() => {
-                    popover.classList.add('sfx-show');
-                }, 10);
-
-                const rect = titleEl.getBoundingClientRect();
-                const menuWidth = 224;
-                const menuHeight = 68;
-                let left = rect.left + window.scrollX + (rect.width / 2) - (menuWidth / 2);
-                let top = rect.bottom + window.scrollY + 6;
-
-                const viewportWidth = window.innerWidth;
-                if (left < 10) left = 10;
-                if (left + menuWidth > viewportWidth - 10) left = viewportWidth - menuWidth - 10;
-
-                if (rect.bottom + menuHeight > window.innerHeight - 10) {
-                    top = rect.top + window.scrollY - menuHeight - 6;
-                }
-
-                popover.style.left = `${left}px`;
-                popover.style.top = `${top}px`;
+                showTitlePopover(titleEl, e.detail === 0);
             } else {
                 if (popover.classList.contains('sfx-show') && !e.target.closest('#sfx-popover-menu')) {
                     hidePopover();
