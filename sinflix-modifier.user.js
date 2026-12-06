@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SinFlix Modifier
 // @namespace    https://greasyfork.org/en/users/1490967-asurpbs
-// @version      26.11.15
+// @version      26.12.6
 // @description  Enhances SinFlix pages with Google & MyDramaList search icons, BuzzHeavier ID auto-linking, back-to-top button, inline search, customizable section ordering, and a SinFlix chat button. On BuzzHeavier folder pages: auto-splits episodes by quality (1080p/720p/540p etc.) into separate tables sorted highest-to-lowest. On pst.moe, p.darklab.sh & 0g.gg: clickable links, same-tab opening, and copy-all-links per resolution. On Transfer.it: direct download links, PotPlayer stream integration, and batch copy utilities powered by Dynamic Island. On mega.nz file/folder pages: Dynamic Island pill that opens Fetchrr.io with the link pre-filled. On fetchrr.io: auto-fills the mega link and clicks Parse.
 // @license      MIT
 // @author       asurpbs
@@ -5016,25 +5016,45 @@
         @media (max-width: 600px) {
             #sfx-tmdb-modal-backdrop { width: calc(100vw - 16px); height: calc(100dvh - 24px); border-radius: 24px; }
         }
-        /* Small corner tools; settings live in their own Lumo-style dialog. */
+        /* --- Floating tools: chat + settings stacked above back-to-top --- */
         #sfx-island-wrap.sfx-corner-controls {
-            top: max(18px, env(safe-area-inset-top)); left: auto; right: max(18px, env(safe-area-inset-right)); bottom: auto;
-            transform: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 0;
-            background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
-            overflow: visible; cursor: default; transition: none; will-change: auto;
+            top: 0; right: 0; left: auto; bottom: auto; width: 0; height: 0; padding: 0; border: 0; border-radius: 0;
+            background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+            transform: none; overflow: visible; pointer-events: none; transition: none; will-change: auto;
         }
         #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view { display: none !important; }
-        #sfx-corner-launcher { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
-        #sfx-corner-launcher > span { width: 12px; height: 12px; border: 1px solid #ffffff80; border-radius: 50%; background: #a8bdcf; box-shadow: 0 2px 10px #0004; }
-        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions { position: absolute; right: 40px; top: -3px; display: flex; gap: 2px; padding: 3px; border: 1px solid #ffffff28; border-radius: 999px; background: #292d35; box-shadow: 0 6px 20px #0003; visibility: hidden; opacity: 0; pointer-events: none; }
-        #sfx-island-wrap.sfx-corner-controls:is(:hover, :focus-within, .sfx-tools-open) .sfx-corner-actions { visibility: visible; opacity: 1; pointer-events: auto; }
-        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button {
-            display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; margin: 0; padding: 0;
-            border: 0; border-radius: 50%; color: #f0f2f5; background: transparent;
-            opacity: 1; transform: none; cursor: pointer; pointer-events: auto;
+        #sfx-fab-stack {
+            --sfx-fab-size: 42px; --sfx-fab-gap: 10px;
+            position: fixed; right: 24px; bottom: 24px; z-index: 9999;
+            display: flex; flex-direction: column; gap: var(--sfx-fab-gap);
+            transition: transform .35s cubic-bezier(.25, 1, .5, 1);
         }
-        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button:hover { background: #3b424e; }
-        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions svg { width: 20px; height: 20px; fill: currentColor; }
+        html.sfx-btt-visible #sfx-fab-stack { transform: translateY(calc(-1 * (var(--sfx-fab-size) + var(--sfx-fab-gap)))); }
+        #sfx-fab-stack > button {
+            position: relative; display: grid; place-items: center; box-sizing: border-box;
+            width: var(--sfx-fab-size); height: var(--sfx-fab-size); margin: 0; padding: 0;
+            border: 1px solid rgba(255, 255, 255, .1); border-radius: 50%;
+            background: rgba(15, 15, 20, .75); color: rgba(255, 255, 255, .7);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
+            backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
+            opacity: 1; cursor: pointer; transition: background-color .2s, color .2s, transform .2s;
+        }
+        #sfx-fab-stack > button:hover { background: rgba(15, 15, 20, .92); color: #fff; transform: scale(1.06); }
+        #sfx-fab-stack > button:active { transform: scale(.94); }
+        #sfx-fab-stack > button:focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
+        #sfx-fab-stack svg { width: 18px; height: 18px; fill: currentColor; }
+        #sfx-fab-stack > button::after {
+            content: attr(data-label); position: absolute; right: calc(100% + 10px); top: 50%;
+            transform: translate(6px, -50%); padding: 5px 10px; border: 1px solid #ffffff1f; border-radius: 8px;
+            background: #202124; color: #f0f2f5; box-shadow: 0 6px 18px #0005;
+            font: 500 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap;
+            opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s;
+        }
+        @media (hover: hover) {
+            #sfx-fab-stack > button:is(:hover, :focus-visible)::after { opacity: 1; transform: translate(0, -50%); }
+        }
+        @media print { #sfx-fab-stack, #sfx-back-to-top { display: none !important; } }
+
         .sfx-project-note-trigger { display: inline-grid; place-items: center; vertical-align: middle; width: 28px; height: 28px; margin: 0 0 0 6px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #ffb545; cursor: pointer; }
         .sfx-project-note-trigger svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
         .sfx-project-note-trigger:focus-visible { outline: 2px solid #ffb545; outline-offset: 2px; }
@@ -5043,74 +5063,110 @@
         .sfx-project-note[data-sfx-fallback].sfx-note-open { display: block; }
         @media (hover: hover) { .sfx-project-note-trigger:hover { background: #ffb54518; } }
         @media (pointer: coarse) { .sfx-project-note-trigger { width: 44px; height: 44px; } }
-        #sfx-corner-launcher:focus-visible, #sfx-island-wrap.sfx-corner-controls button:focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
+
+        /* --- Settings dialog --- */
+        @keyframes sfx-settings-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+        @keyframes sfx-settings-sheet-in { from { transform: translateY(100%); } }
+        @keyframes sfx-settings-fade { from { opacity: 0; } }
         #sfx-settings-dialog {
-            position: fixed; inset: 0; margin: auto; width: min(1000px, calc(100vw - 40px)); height: min(740px, calc(100dvh - 40px));
-            max-width: none; max-height: none; padding: 0; border: 1px solid #ffffff24; border-radius: 22px;
-            background: #202124; color: #f0f2f5; box-shadow: 0 24px 80px #0006; overflow: hidden;
-            overscroll-behavior: contain; color-scheme: dark; user-select: text;
+            --sfx-accent: #30d158; --sfx-bg: #1b1c20; --sfx-side: #151619; --sfx-card: #24262b;
+            --sfx-line: #ffffff10; --sfx-text: #eceef2; --sfx-muted: #979ca6;
+            position: fixed; inset: 0; margin: auto; width: min(880px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px));
+            max-width: none; max-height: none; padding: 0; border: 1px solid #ffffff1a; border-radius: 20px;
+            background: var(--sfx-bg); color: var(--sfx-text); box-shadow: 0 30px 90px #0008;
+            overflow: hidden; overscroll-behavior: contain; color-scheme: dark; user-select: text; pointer-events: auto;
             font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         }
-        #sfx-settings-dialog::backdrop { background: #080c1366; overflow: hidden; overscroll-behavior: contain; }
+        #sfx-settings-dialog[open] { animation: sfx-settings-in .24s cubic-bezier(.2, .9, .3, 1); }
+        #sfx-settings-dialog::backdrop { background: rgba(5, 8, 12, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+        #sfx-settings-dialog[open]::backdrop { animation: sfx-settings-fade .24s ease; }
         #sfx-settings-dialog *, #sfx-settings-dialog *::before { box-sizing: border-box; }
-        #sfx-settings-dialog [hidden] { display: none !important; }
-        #sfx-settings-dialog .sfx-settings-layout { display: grid; grid-template-columns: 238px minmax(0, 1fr); height: 100%; }
-        #sfx-settings-dialog .sfx-settings-sidebar { display: flex; flex-direction: column; min-width: 0; padding: 26px 14px; background: #17181a; }
-        #sfx-settings-dialog .sfx-settings-brand { display: flex; flex-direction: column; gap: 2px; padding: 0 14px 28px; }
-        #sfx-settings-dialog .sfx-settings-brand strong { font-size: 20px; font-weight: 650; }
-        #sfx-settings-dialog .sfx-settings-brand > span { color: #aeb3bd; font-size: 13px; }
-        #sfx-settings-dialog nav { display: flex; flex: 1; flex-direction: column; gap: 7px; }
+        #sfx-settings-dialog [hidden], #sfx-settings-dialog .sfx-search-miss { display: none !important; }
+        #sfx-settings-dialog .sfx-settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: 100%; }
+        #sfx-settings-dialog .sfx-settings-sidebar { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; padding: 20px 12px; background: var(--sfx-side); border-right: 1px solid var(--sfx-line); }
+        #sfx-settings-dialog .sfx-settings-brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 4px; }
+        #sfx-settings-dialog .sfx-settings-logo { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, #30d158, #0a84ff); color: #07140b; font-weight: 750; font-size: 16px; }
+        #sfx-settings-dialog .sfx-settings-brand strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.2; }
+        #sfx-settings-dialog .sfx-settings-brand span:not(.sfx-settings-logo) { color: var(--sfx-muted); font-size: 12px; }
+        #sfx-settings-dialog .sfx-settings-search { position: relative; display: block; }
+        #sfx-settings-dialog .sfx-settings-search svg { position: absolute; left: 10px; top: 50%; width: 15px; height: 15px; transform: translateY(-50%); fill: none; stroke: var(--sfx-muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+        #sfx-settings-dialog .sfx-settings-search input { width: 100%; height: 36px; padding: 0 10px 0 32px; border: 1px solid var(--sfx-line); border-radius: 10px; background: #ffffff08; color: var(--sfx-text); font: inherit; font-size: 13px; outline: none; -webkit-appearance: none; appearance: none; }
+        #sfx-settings-dialog .sfx-settings-search input::placeholder { color: var(--sfx-muted); }
+        #sfx-settings-dialog .sfx-settings-search input:focus { border-color: var(--sfx-accent); background: #ffffff0d; }
+        #sfx-settings-dialog nav { display: flex; flex: 1; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; }
+        #sfx-settings-dialog nav button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 10px; color: #c3c7cf; background: none; text-align: left; font-family: inherit; font-size: 13.5px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color .15s, color .15s; }
+        #sfx-settings-dialog nav button:hover { background: #ffffff0a; color: #fff; }
+        #sfx-settings-dialog nav button[aria-current="page"] { background: #ffffff14; color: #fff; }
         #sfx-settings-dialog nav button:last-child { margin-top: auto; }
-        #sfx-settings-dialog nav button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 9px 12px; border: 0; border-radius: 12px; color: #bfc2ca; background: none; text-align: left; font: inherit; cursor: pointer; }
-        #sfx-settings-dialog nav button:hover { background: #ffffff08; color: #fff; }
-        #sfx-settings-dialog nav button[aria-current="page"] { background: #2c2e32; color: #fff; }
-        #sfx-settings-dialog .sfx-settings-nav-icon { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 8px; color: #fff; }
-        #sfx-settings-dialog .sfx-settings-nav-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-        #sfx-settings-dialog .sfx-settings-main { min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; padding: 56px 34px 36px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; background: #202124; }
-        #sfx-settings-dialog h2 { margin: 0 0 8px; font-size: 30px; line-height: 1.25; font-weight: 650; color: #f0f2f5; letter-spacing: -.5px; }
-        #sfx-settings-dialog .sfx-settings-intro { margin: 0 0 30px; color: #b4b8c2; line-height: 1.6; }
-        #sfx-settings-dialog h3 { margin: 28px 4px 10px; color: #b4b8c2; font: 500 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-        #sfx-settings-dialog .sfx-settings-group { padding: 0; margin-bottom: 18px; background: #2a2c30; border: 0; border-radius: 18px; }
-        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { height: auto; min-height: 66px; padding: 16px 18px; gap: 20px; }
-        #sfx-settings-dialog :is(.sfx-switch-label, .sfx-select-label, .sfx-input-label) { color: #f0f2f5; font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-        #sfx-settings-dialog .sfx-setting-copy { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-        #sfx-settings-dialog .sfx-setting-hint { color: #aeb3bd; font-size: 12px; line-height: 1.55; }
-        #sfx-settings-dialog .sfx-settings-row-divider { height: 1px; margin: 0 18px; background: #ffffff08; }
-        #sfx-settings-dialog .sfx-switch { width: 48px; height: 28px; flex: 0 0 48px; }
-        #sfx-settings-dialog .sfx-switch::after { content: ''; position: absolute; inset: -8px 0; }
-        #sfx-settings-dialog .sfx-slider { background: #53565c; border: 0; }
-        #sfx-settings-dialog .sfx-slider::before { width: 22px; height: 22px; left: 3px; bottom: 3px; }
-        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider { background: #28c767; }
-        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider::before { transform: translateX(20px); }
-        #sfx-settings-dialog .sfx-switch input:focus-visible + .sfx-slider { outline: 3px solid #a9cced; outline-offset: 3px; }
-        #sfx-settings-dialog select { width: 174px; max-width: 48%; min-width: 100px; height: 38px; flex-shrink: 0; color: #e7eaf1; background: #383b42; border-color: #ffffff1c; font-size: 13px; }
+        #sfx-settings-dialog .sfx-settings-nav-icon { display: grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 7px; color: #fff; }
+        #sfx-settings-dialog .sfx-settings-nav-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-settings-dialog .sfx-settings-main { display: block; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; padding: 28px 32px 40px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #ffffff22 transparent; background: var(--sfx-bg); }
+        #sfx-settings-dialog h2 { margin: 0 0 4px; font-size: 22px; line-height: 1.3; font-weight: 650; letter-spacing: -.3px; color: var(--sfx-text); }
+        #sfx-settings-dialog .sfx-settings-intro { margin: 0 0 22px; color: var(--sfx-muted); font-size: 13.5px; line-height: 1.6; }
+        #sfx-settings-dialog h3 { margin: 22px 4px 8px; color: var(--sfx-muted); font: 600 11px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: .7px; }
+        #sfx-settings-dialog .sfx-settings-intro + h3 { margin-top: 0; }
+        #sfx-settings-dialog .sfx-settings-group { padding: 0; margin: 0; background: var(--sfx-card); border: 1px solid var(--sfx-line); border-radius: 14px; overflow: hidden; }
+        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { height: auto; min-height: 56px; padding: 12px 16px; gap: 16px; transition: background-color .15s; }
+        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row):hover { background: #ffffff05; }
+        #sfx-settings-dialog :is(.sfx-switch-label, .sfx-select-label, .sfx-input-label) { color: var(--sfx-text); font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        #sfx-settings-dialog .sfx-setting-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+        #sfx-settings-dialog .sfx-setting-hint { color: var(--sfx-muted); font-size: 12.5px; line-height: 1.5; }
+        #sfx-settings-dialog .sfx-settings-row-divider { height: 1px; margin: 0 16px; background: var(--sfx-line); }
+        #sfx-settings-dialog .sfx-switch { width: 40px; height: 24px; flex: 0 0 40px; }
+        #sfx-settings-dialog .sfx-switch::after { content: ''; position: absolute; inset: -10px -6px; }
+        #sfx-settings-dialog .sfx-slider { background: #4a4d55; border: 0; border-radius: 24px; }
+        #sfx-settings-dialog .sfx-slider::before { width: 18px; height: 18px; left: 3px; bottom: 3px; }
+        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider { background: var(--sfx-accent); }
+        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider::before { transform: translateX(16px); }
+        #sfx-settings-dialog .sfx-switch input:focus-visible + .sfx-slider { outline: 2px solid var(--sfx-accent); outline-offset: 2px; }
+        #sfx-settings-dialog select {
+            width: 168px; max-width: 50%; min-width: 110px; height: 34px; flex-shrink: 0; padding: 0 30px 0 10px;
+            border: 1px solid #ffffff1a; border-radius: 9px; color: var(--sfx-text); background-color: #2f3238; font: inherit; font-size: 13px;
+            -webkit-appearance: none; appearance: none; cursor: pointer;
+            background-image: linear-gradient(45deg, transparent 50%, #aab0ba 50%), linear-gradient(135deg, #aab0ba 50%, transparent 50%);
+            background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px; background-repeat: no-repeat;
+        }
+        #sfx-settings-dialog select:hover { border-color: #ffffff2e; }
+        #sfx-settings-dialog select:focus { border-color: var(--sfx-accent); }
+        #sfx-settings-dialog select option { background: var(--sfx-card); color: var(--sfx-text); }
         #sfx-settings-dialog .sfx-settings-input-row { flex-direction: column; align-items: stretch; gap: 8px; }
-        #sfx-settings-dialog .sfx-settings-input-row input { width: 100%; height: 42px; padding: 10px 12px; color: #fff; background: #202226; border-color: #ffffff24; font: inherit; }
-        #sfx-settings-dialog .sfx-settings-guide-card { background: none; padding: 16px 18px; }
-        #sfx-settings-dialog .sfx-settings-guide-title { text-transform: none; letter-spacing: 0; font-size: 13px; }
-        #sfx-settings-dialog .sfx-settings-guide-list { font-size: 12px; line-height: 1.8; color: #b8c0cf; }
-        #sfx-settings-dialog .sfx-settings-btn-row { padding: 6px 18px 16px; }
-        #sfx-settings-dialog #sfx-island-settings-close { position: absolute; top: 8px; right: 10px; display: grid; place-items: center; width: 44px; height: 44px; padding: 12px; border: 0; border-radius: 50%; color: #bfc2ca; background: transparent; opacity: 1; transform: none; cursor: pointer; }
-        #sfx-settings-dialog #sfx-island-settings-close:hover { background: #ffffff10; color: #fff; }
-        #sfx-settings-dialog #sfx-island-settings-close svg { width: 18px; height: 18px; fill: currentColor; }
-        #sfx-settings-dialog :is(button, a, input, select):focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
-        #sfx-settings-dialog .sfx-settings-about { padding: 20px; border-radius: 18px; background: #2a2c30; color: #c5cad3; line-height: 1.8; }
-        #sfx-settings-dialog .sfx-settings-about a { color: #a9cced; }
-        #sfx-corner-status { position: fixed; right: 20px; top: max(78px, calc(env(safe-area-inset-top) + 64px)); max-width: min(340px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid #ffffff28; border-radius: 14px; color: #f0f2f5; background: #292d35; font: 400 13px/1.5 "Segoe UI", sans-serif; z-index: 30000; }
+        #sfx-settings-dialog .sfx-settings-input-row input { width: 100%; height: 38px; padding: 0 12px; border: 1px solid #ffffff1a; border-radius: 10px; color: var(--sfx-text); background: #17181b; font: inherit; font-size: 13px; }
+        #sfx-settings-dialog .sfx-settings-input-row input:focus { border-color: var(--sfx-accent); background: #141517; }
+        #sfx-settings-dialog .sfx-settings-guide-card { padding: 14px 16px; background: #ffffff04; border-top: 1px solid var(--sfx-line); border-radius: 0; }
+        #sfx-settings-dialog .sfx-settings-guide-title { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--sfx-text); }
+        #sfx-settings-dialog .sfx-settings-guide-list { font-size: 12.5px; line-height: 1.7; color: #b3b8c2; }
+        #sfx-settings-dialog .sfx-settings-btn-row { padding: 4px 16px 14px; background: none; }
+        #sfx-settings-dialog .sfx-settings-save-btn { padding: 7px 14px; border-radius: 9px; font-size: 12.5px; }
+        #sfx-settings-dialog #sfx-island-settings-close { position: absolute; top: 12px; right: 12px; z-index: 2; display: grid; place-items: center; width: 36px; height: 36px; padding: 10px; border: 0; border-radius: 50%; color: var(--sfx-muted); background: transparent; opacity: 1; transform: none; cursor: pointer; }
+        #sfx-settings-dialog #sfx-island-settings-close:hover { background: #ffffff12; color: #fff; }
+        #sfx-settings-dialog #sfx-island-settings-close svg { width: 16px; height: 16px; fill: currentColor; }
+        #sfx-settings-dialog :is(button, a, input, select):focus-visible { outline: 2px solid var(--sfx-accent); outline-offset: 2px; }
+        #sfx-settings-dialog .sfx-settings-about { padding: 18px 20px; border: 1px solid var(--sfx-line); border-radius: 14px; background: var(--sfx-card); color: #c5cad3; line-height: 1.7; }
+        #sfx-settings-dialog .sfx-settings-about p { margin: 0 0 6px; }
+        #sfx-settings-dialog .sfx-settings-about a { color: var(--sfx-accent); }
+        #sfx-settings-dialog .sfx-settings-empty { margin: 56px 0; text-align: center; color: var(--sfx-muted); }
+        #sfx-settings-dialog.sfx-searching :is(.sfx-settings-intro, .sfx-settings-guide-card, .sfx-settings-btn-row, .sfx-settings-row-divider) { display: none !important; }
+        #sfx-settings-dialog.sfx-searching h2 { margin: 24px 4px 0; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .7px; color: var(--sfx-accent); }
+        #sfx-settings-dialog.sfx-searching :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row):not(.sfx-search-miss) ~ :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row):not(.sfx-search-miss) { border-top: 1px solid var(--sfx-line); }
+        #sfx-corner-status { position: fixed; right: 20px; top: max(18px, env(safe-area-inset-top)); max-width: min(340px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid #ffffff28; border-radius: 14px; color: #f0f2f5; background: #292d35; box-shadow: 0 10px 30px #0005; font: 400 13px/1.5 "Segoe UI", sans-serif; z-index: 30000; }
         #sfx-corner-status button { margin: 8px 4px 0 0; padding: 7px 12px; border: 1px solid #ffffff28; border-radius: 8px; background: #ffffff12; color: #fff; cursor: pointer; }
         @media (max-width: 680px) {
-            #sfx-settings-dialog { width: calc(100vw - 20px); height: calc(100dvh - 24px); border-radius: 18px; }
+            #sfx-settings-dialog { width: 100%; max-width: 100%; height: min(92dvh, 820px); margin: auto 0 0; border-radius: 20px 20px 0 0; border-bottom: 0; }
+            #sfx-settings-dialog[open] { animation: sfx-settings-sheet-in .3s cubic-bezier(.2, .9, .3, 1); }
             #sfx-settings-dialog .sfx-settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-            #sfx-settings-dialog .sfx-settings-sidebar { padding: 14px 12px 10px; }
-            #sfx-settings-dialog .sfx-settings-brand { padding: 0 8px 14px; }
-            #sfx-settings-dialog nav { flex: none; flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+            #sfx-settings-dialog .sfx-settings-sidebar { gap: 10px; padding: 16px 14px 10px; border-right: 0; border-bottom: 1px solid var(--sfx-line); }
+            #sfx-settings-dialog .sfx-settings-brand { padding: 0 44px 0 4px; }
+            #sfx-settings-dialog nav { flex: none; flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+            #sfx-settings-dialog nav button { width: auto; flex: 0 0 auto; min-height: 36px; padding: 5px 12px 5px 5px; border-radius: 999px; background: #ffffff08; font-size: 13px; }
             #sfx-settings-dialog nav button:last-child { margin-top: 0; }
-            #sfx-settings-dialog nav button { width: auto; flex: 0 0 auto; min-height: 44px; padding: 7px 10px; font-size: 12px; }
-            #sfx-settings-dialog .sfx-settings-nav-icon { width: 24px; height: 24px; flex-basis: 24px; border-radius: 7px; }
-            #sfx-settings-dialog .sfx-settings-main { padding: 24px 16px 28px; }
-            #sfx-settings-dialog h2 { font-size: 26px; }
-            #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { padding: 14px; gap: 12px; }
-            #sfx-settings-dialog select { width: 120px; min-width: 90px; }
+            #sfx-settings-dialog .sfx-settings-nav-icon { width: 24px; height: 24px; flex-basis: 24px; border-radius: 50%; }
+            #sfx-settings-dialog .sfx-settings-main { padding: 20px 16px calc(28px + env(safe-area-inset-bottom)); }
+            #sfx-settings-dialog h2 { font-size: 20px; }
+            #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { padding: 12px 14px; gap: 12px; }
+            #sfx-settings-dialog select { width: 132px; min-width: 96px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #sfx-settings-dialog, #sfx-settings-dialog::backdrop, #sfx-fab-stack, #sfx-fab-stack > button { animation: none !important; transition: none !important; }
         }
         @media (prefers-reduced-motion: reduce) {
             #sfx-tmdb-modal-backdrop, #sfx-tmdb-modal-backdrop *, #sfx-tmdb-modal-backdrop *::before { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -5249,78 +5305,56 @@
         activeMatchIndex = -1;
     }
 
+    const sfxSettingCache = new Map();
+    const sfxIsBlank = v => v === undefined || v === null || v === '';
+
     function getSetting(key, defaultValue) {
-        let val = undefined;
-        let fromGM = false;
-        let fromLS = false;
-        if (typeof GM_getValue !== 'undefined') {
-            try {
-                val = GM_getValue(key);
-                if (val !== undefined && val !== null && val !== '') {
-                    fromGM = true;
-                }
-            } catch (e) {
-                console.warn('SinFlixModifier GM_getValue error:', e);
-            }
+        if (sfxSettingCache.has(key)) {
+            const cached = sfxSettingCache.get(key);
+            return sfxIsBlank(cached) ? defaultValue : cached;
         }
-        if (val === undefined || val === null || val === '') {
+        let val, fromGM = false, fromLS = false;
+        if (typeof GM_getValue !== 'undefined') {
+            try { val = GM_getValue(key); fromGM = !sfxIsBlank(val); }
+            catch (e) { console.warn('SinFlixModifier GM_getValue error:', e); }
+        }
+        if (sfxIsBlank(val)) {
             try {
                 const lsVal = localStorage.getItem(key);
-                if (lsVal !== null && lsVal !== undefined && lsVal !== '') {
-                    try {
-                        val = JSON.parse(lsVal);
-                    } catch (e) {
-                        val = lsVal;
-                    }
-                    if (val !== undefined && val !== null && val !== '') {
-                        fromLS = true;
-                    }
+                if (!sfxIsBlank(lsVal)) {
+                    try { val = JSON.parse(lsVal); } catch (e) { val = lsVal; }
+                    fromLS = !sfxIsBlank(val);
                 }
-            } catch (e) {
-                console.warn('SinFlixModifier localStorage error:', e);
-            }
+            } catch (e) { console.warn('SinFlixModifier localStorage error:', e); }
         }
-        const finalVal = (val !== undefined && val !== null && val !== '') ? val : defaultValue;
+        const finalVal = sfxIsBlank(val) ? defaultValue : val;
         if (fromGM && !fromLS) {
-            try {
-                if (localStorage.getItem(key) === null) {
-                    localStorage.setItem(key, JSON.stringify(finalVal));
-                }
-            } catch (e) {}
+            try { if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(finalVal)); } catch (e) {}
         } else if (fromLS && !fromGM && typeof GM_setValue !== 'undefined') {
-            try {
-                GM_setValue(key, finalVal);
-            } catch (e) {}
+            try { GM_setValue(key, finalVal); } catch (e) {}
         }
+        sfxSettingCache.set(key, sfxIsBlank(val) ? undefined : val);
         return finalVal;
     }
 
-
     function setSetting(key, value) {
+        sfxSettingCache.set(key, value);
         if (typeof GM_setValue !== 'undefined') {
-            try {
-                GM_setValue(key, value);
-            } catch (e) {
-                console.warn('SinFlixModifier GM_setValue error:', e);
-            }
+            try { GM_setValue(key, value); } catch (e) { console.warn('SinFlixModifier GM_setValue error:', e); }
         }
-        try {
-            localStorage.setItem(key, JSON.stringify(value));
-        } catch (e) {
-            console.warn('SinFlixModifier localStorage.setItem error:', e);
-        }
+        try { localStorage.setItem(key, JSON.stringify(value)); }
+        catch (e) { console.warn('SinFlixModifier localStorage.setItem error:', e); }
     }
 
+    let sfxBackToTopShown = null;
     function updateBackToTopVisibility() {
         const topBtn = document.getElementById('sfx-back-to-top');
-        if (topBtn) {
-            const isEnabled = getSetting('sfx-back-to-top-enabled', true);
-            if (isEnabled && window.scrollY > 300) {
-                topBtn.classList.add('sfx-show');
-            } else {
-                topBtn.classList.remove('sfx-show');
-            }
-        }
+        const show = !!topBtn && getSetting('sfx-back-to-top-enabled', true) && window.scrollY > 300;
+        if (show === sfxBackToTopShown) return;
+        sfxBackToTopShown = show;
+        if (topBtn) topBtn.classList.toggle('sfx-show', show);
+        // Lifts the chat/settings stack above the back-to-top button.
+        document.documentElement.classList.toggle('sfx-btt-visible', show);
     }
 
     function downloadHostLabel(href) {
@@ -5384,8 +5418,25 @@
         }
     }
 
+    let sfxActiveNote = null;
+    let sfxNoteListenersBound = false;
+    function bindProjectNoteListeners() {
+        if (sfxNoteListenersBound) return;
+        sfxNoteListenersBound = true;
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && sfxActiveNote && sfxActiveNote.isOpen()) { sfxActiveNote.close(); e.preventDefault(); } });
+        document.addEventListener('pointerdown', e => { const n = sfxActiveNote; if (n && n.isOpen() && !n.trigger.contains(e.target) && !n.tip.contains(e.target)) n.close(); });
+        window.addEventListener('resize', () => { if (sfxActiveNote && sfxActiveNote.isOpen()) sfxActiveNote.position(); });
+        window.addEventListener('scroll', () => {
+            const n = sfxActiveNote;
+            if (!n || !n.isOpen()) return;
+            const r = n.trigger.getBoundingClientRect();
+            if (r.bottom < 0 || r.top > innerHeight) n.close(); else n.position();
+        }, { passive: true });
+    }
+
     function enhanceProjectNotes(root) {
         if (!root) return;
+        bindProjectNoteListeners();
         let index = document.querySelectorAll('.sfx-project-note').length;
         for (const note of root.querySelectorAll('span[style]')) {
             if (note.closest('.sfx-project-note') || note.style.color !== 'orange') continue;
@@ -5443,7 +5494,10 @@
                 tip.classList.remove('sfx-note-open');
                 trigger.setAttribute('aria-expanded', 'false');
             };
+            const noteApi = { trigger, tip, isOpen, close, position };
             const show = () => {
+                if (sfxActiveNote && sfxActiveNote !== noteApi) sfxActiveNote.close();
+                sfxActiveNote = noteApi;
                 clearTimeout(closeTimer);
                 if (nativePopover && !isOpen()) tip.showPopover();
                 else if (!nativePopover) tip.classList.add('sfx-note-open');
@@ -5460,16 +5514,10 @@
                 tip.addEventListener('pointerleave', scheduleClose);
             }
             trigger.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(); });
-            tip.addEventListener('toggle', () => { trigger.setAttribute('aria-expanded', String(isOpen())); if (isOpen()) position(); });
-            document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) { close(); e.preventDefault(); } });
-            document.addEventListener('pointerdown', e => { if (isOpen() && !trigger.contains(e.target) && !tip.contains(e.target)) close(); });
-            window.addEventListener('resize', () => { if (isOpen()) position(); });
-            window.addEventListener('scroll', () => {
-                if (!isOpen()) return;
-                const r = trigger.getBoundingClientRect();
-                if (r.bottom < 0 || r.top > innerHeight) close();
-                else position();
-            }, { passive: true });
+            tip.addEventListener('toggle', () => {
+                trigger.setAttribute('aria-expanded', String(isOpen()));
+                if (isOpen()) { sfxActiveNote = noteApi; position(); }
+            });
         }
     }
 
@@ -5502,16 +5550,21 @@
             ['hosts', 'Download hosts', 'Manage enhancements for your download services.', 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', '#cc8a43'],
             ['about', 'About', 'SinFlix Modifier and helpful links.', 'M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', '#6e8995']
         ];
+        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '26.12.6';
         const dialog = document.createElement('dialog');
         dialog.id = 'sfx-settings-dialog';
         dialog.setAttribute('closedby', 'any');
         dialog.setAttribute('aria-labelledby', 'sfx-settings-brand');
         dialog.innerHTML = `<div class="sfx-settings-layout">
-            <aside class="sfx-settings-sidebar"><div class="sfx-settings-brand"><strong id="sfx-settings-brand">SinFlix</strong><span>Settings</span></div>
-            <nav aria-label="Settings categories">${pages.map(([id, label, , path, color]) => `<button type="button" data-settings-page="${id}"><span class="sfx-settings-nav-icon" style="background:${color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></span>${label}</button>`).join('')}</nav></aside>
-            <div class="sfx-settings-scroll-container sfx-settings-main">${pages.map(([id, label, description]) => `<section data-settings-panel="${id}" hidden><h2>${label}</h2><p class="sfx-settings-intro">${description}</p></section>`).join('')}</div>
+            <aside class="sfx-settings-sidebar">
+                <div class="sfx-settings-brand"><span class="sfx-settings-logo" aria-hidden="true">S</span><div><strong id="sfx-settings-brand">SinFlix</strong><span>Settings</span></div></div>
+                <label class="sfx-settings-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" class="sfx-settings-search-input" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></label>
+                <nav aria-label="Settings categories">${pages.map(([id, label, , path, color]) => `<button type="button" data-settings-page="${id}"><span class="sfx-settings-nav-icon" style="background:${color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></span>${escapeHtml(label)}</button>`).join('')}</nav>
+            </aside>
+            <div class="sfx-settings-scroll-container sfx-settings-main">${pages.map(([id, label, description]) => `<section data-settings-panel="${id}" hidden><h2>${escapeHtml(label)}</h2><p class="sfx-settings-intro">${description}</p></section>`).join('')}<p class="sfx-settings-empty" role="status" hidden>No settings match your search.</p></div>
         </div>`;
         dialog.appendChild(close);
+
         const mapping = { 'General Layout': 'general', 'Drama Title Click Options': 'drama', 'TheMovieDB': 'tmdb', 'Download Enhancements': 'links' };
         for (const { name, group } of groups) {
             const panel = dialog.querySelector(`[data-settings-panel="${mapping[name] || 'hosts'}"]`);
@@ -5519,6 +5572,7 @@
             heading.textContent = name === 'General Layout' ? 'Page & navigation' : name.replace(/ Options$/, '');
             panel.append(heading, group);
         }
+
         const linkGroup = document.createElement('div');
         linkGroup.className = 'sfx-settings-group';
         linkGroup.innerHTML = `<div class="sfx-switch-row"><span class="sfx-switch-label">Show host names for download links</span><label class="sfx-switch"><input type="checkbox" id="sfx-toggle-compact-download-links"><span class="sfx-slider"></span></label></div>`;
@@ -5527,11 +5581,12 @@
         const appearanceHeading = document.createElement('h3');
         appearanceHeading.textContent = 'Link appearance';
         linkGroup.before(appearanceHeading);
-        const about = dialog.querySelector('[data-settings-panel="about"]');
+
         const aboutBody = document.createElement('div');
         aboutBody.className = 'sfx-settings-about';
-        aboutBody.innerHTML = '<p>SinFlix Modifier <strong>26.11.15</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>';
-        about.appendChild(aboutBody);
+        aboutBody.innerHTML = `<p>SinFlix Modifier <strong>${escapeHtml(version)}</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>`;
+        dialog.querySelector('[data-settings-panel="about"]').appendChild(aboutBody);
+
         const descriptions = {
             'sfx-toggle-back-to-top': 'Quickly return to the top of long pages.',
             'sfx-toggle-move-ongoing': 'Show ongoing dramas before completed titles.',
@@ -5542,9 +5597,11 @@
             'sfx-toggle-buzzheavier-split': 'Group episodes by video quality.',
             'sfx-toggle-mega-fetchrr': 'Show the Fetchrr shortcut on Mega pages.'
         };
+        const ROW = '.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row';
+        const LABEL = '.sfx-switch-label, .sfx-select-label, .sfx-input-label';
         for (const input of dialog.querySelectorAll('input, select')) {
-            const row = input.closest('.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row');
-            const label = row && row.querySelector('.sfx-switch-label, .sfx-select-label, .sfx-input-label');
+            const row = input.closest(ROW);
+            const label = row && row.querySelector(LABEL);
             if (!label) continue;
             input.setAttribute('aria-label', label.textContent);
             if (descriptions[input.id]) {
@@ -5560,15 +5617,67 @@
                 input.setAttribute('aria-describedby', hint.id);
             }
         }
+
+        const panels = [...dialog.querySelectorAll('[data-settings-panel]')];
+        const navButtons = [...dialog.querySelectorAll('[data-settings-page]')];
+        const main = dialog.querySelector('.sfx-settings-main');
+        const search = dialog.querySelector('.sfx-settings-search-input');
+        const empty = dialog.querySelector('.sfx-settings-empty');
+        let currentPage = 'general';
+
         const selectPage = id => {
-            for (const panel of dialog.querySelectorAll('[data-settings-panel]')) panel.hidden = panel.dataset.settingsPanel !== id;
-            for (const button of dialog.querySelectorAll('[data-settings-page]')) {
+            currentPage = id;
+            for (const panel of panels) panel.hidden = panel.dataset.settingsPanel !== id;
+            for (const button of navButtons) {
                 if (button.dataset.settingsPage === id) button.setAttribute('aria-current', 'page');
                 else button.removeAttribute('aria-current');
             }
-            dialog.querySelector('.sfx-settings-main').scrollTop = 0;
+            main.scrollTop = 0;
         };
-        for (const button of dialog.querySelectorAll('[data-settings-page]')) button.addEventListener('click', () => selectPage(button.dataset.settingsPage));
+
+        // Search matches row labels/hints and section headings across every page.
+        const runSearch = raw => {
+            const q = raw.trim().toLowerCase();
+            dialog.classList.toggle('sfx-searching', !!q);
+            let anyHit = false;
+            for (const panel of panels) {
+                let panelHit = false;
+                for (const group of panel.querySelectorAll('.sfx-settings-group')) {
+                    const prev = group.previousElementSibling;
+                    const heading = prev && prev.tagName === 'H3' ? prev : null;
+                    const headingHit = !!q && !!heading && heading.textContent.toLowerCase().includes(q);
+                    let groupHit = false;
+                    for (const row of group.querySelectorAll(ROW)) {
+                        const text = (row.querySelector('.sfx-setting-copy') || row.querySelector(LABEL) || row).textContent.toLowerCase();
+                        const hit = !q || headingHit || text.includes(q);
+                        row.classList.toggle('sfx-search-miss', !hit);
+                        groupHit = groupHit || hit;
+                    }
+                    group.classList.toggle('sfx-search-miss', !groupHit);
+                    if (heading) heading.classList.toggle('sfx-search-miss', !groupHit);
+                    panelHit = panelHit || groupHit;
+                }
+                if (q) panel.hidden = !panelHit;
+                anyHit = anyHit || panelHit;
+            }
+            if (!q) selectPage(currentPage);
+            else main.scrollTop = 0;
+            empty.hidden = !q || anyHit;
+        };
+
+        for (const button of navButtons) button.addEventListener('click', () => {
+            if (search.value) { search.value = ''; runSearch(''); }
+            selectPage(button.dataset.settingsPage);
+        });
+        search.addEventListener('input', () => runSearch(search.value));
+        dialog.addEventListener('keydown', e => {
+            if (e.key === '/' && !e.target.matches('input, select, textarea')) { e.preventDefault(); search.focus(); }
+        });
+        dialog.addEventListener('cancel', e => {
+            if (search.value) { e.preventDefault(); search.value = ''; runSearch(''); search.blur(); }
+        });
+        dialog.addEventListener('close', () => { if (search.value) { search.value = ''; runSearch(''); } });
+
         selectPage('general');
         oldView.replaceWith(dialog);
         if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -5580,35 +5689,30 @@
     }
 
     function mountCornerControls(wrap) {
+        // Keep this class: the status toasts and island-state logic depend on it.
         wrap.classList.add('sfx-corner-controls');
-        const launcher = document.createElement('button');
-        launcher.id = 'sfx-corner-launcher';
-        launcher.type = 'button';
-        launcher.setAttribute('aria-label', 'Show Settings and Chat');
-        launcher.setAttribute('aria-controls', 'sfx-corner-actions');
-        launcher.setAttribute('aria-expanded', 'false');
-        launcher.innerHTML = '<span aria-hidden="true"></span>';
-        const actions = document.createElement('div');
-        actions.id = 'sfx-corner-actions';
-        actions.className = 'sfx-corner-actions';
-        for (const id of ['sfx-island-settings', 'sfx-island-chat']) {
-            const button = wrap.querySelector('#' + id);
-            button.setAttribute('aria-label', id.endsWith('settings') ? 'Open settings' : 'Open SinFlix Chat');
-            button.type = 'button';
-            actions.appendChild(button);
+        let stack = document.getElementById('sfx-fab-stack');
+        if (!stack) {
+            stack = document.createElement('div');
+            stack.id = 'sfx-fab-stack';
+            stack.setAttribute('role', 'group');
+            stack.setAttribute('aria-label', 'SinFlix tools');
+            document.body.appendChild(stack);
         }
-        wrap.append(launcher, actions);
-        const updateExpanded = () => launcher.setAttribute('aria-expanded', String(wrap.matches(':hover, :focus-within') || wrap.classList.contains('sfx-tools-open')));
-        for (const event of ['mouseenter', 'mouseleave', 'focusin', 'focusout']) wrap.addEventListener(event, () => setTimeout(updateExpanded, 0));
-        launcher.addEventListener('click', e => {
-            e.stopPropagation();
-            const open = wrap.classList.toggle('sfx-tools-open');
-            launcher.setAttribute('aria-expanded', String(open));
-            if (!open) launcher.blur();
-        });
-        document.addEventListener('pointerdown', e => {
-            if (!wrap.contains(e.target)) { wrap.classList.remove('sfx-tools-open'); launcher.setAttribute('aria-expanded', 'false'); }
-        });
+        // Top to bottom: Chat, then Settings (nearest the corner / back-to-top).
+        for (const [id, label, aria] of [
+            ['sfx-island-chat', 'SinFlix Chat', 'Open SinFlix Chat'],
+            ['sfx-island-settings', 'Settings', 'Open settings']
+        ]) {
+            const button = wrap.querySelector('#' + id) || document.getElementById(id);
+            if (!button) continue;
+            button.classList.remove('sfx-island-action'); // drop the island's !important transparent styling
+            button.type = 'button';
+            button.dataset.label = label;
+            button.setAttribute('aria-label', aria);
+            button.removeAttribute('title');
+            stack.appendChild(button);
+        }
         buildSettingsDialog(wrap);
     }
 
@@ -5616,8 +5720,8 @@
         const input = wrap.querySelector('#sfx-island-input');
         const prevBtn = wrap.querySelector('#sfx-island-prev');
         const nextBtn = wrap.querySelector('#sfx-island-next');
-        const chatBtn = wrap.querySelector('#sfx-island-chat');
-        const settingsBtn = wrap.querySelector('#sfx-island-settings');
+        const chatBtn = document.getElementById('sfx-island-chat');
+        const settingsBtn = document.getElementById('sfx-island-settings');
         const settingsCloseBtn = wrap.querySelector('#sfx-island-settings-close');
         const toggleInput = wrap.querySelector('#sfx-toggle-back-to-top');
         const toggleBuzzheavier = wrap.querySelector('#sfx-toggle-buzzheavier');
@@ -5679,14 +5783,20 @@
             }
         }
 
-        // Scroll listener
+        // Scroll listener (at most once per animation frame)
+        let scrollTick = false;
         window.addEventListener('scroll', () => {
-            const scrolled = window.scrollY > 80;
-            if (scrolled !== isScrolled) {
-                isScrolled = scrolled;
-                updateIslandState();
-            }
-            updateBackToTopVisibility();
+            if (scrollTick) return;
+            scrollTick = true;
+            requestAnimationFrame(() => {
+                scrollTick = false;
+                const scrolled = window.scrollY > 80;
+                if (scrolled !== isScrolled) {
+                    isScrolled = scrolled;
+                    updateIslandState();
+                }
+                updateBackToTopVisibility();
+            });
         }, { passive: true });
 
         // Hover listeners
@@ -5699,34 +5809,6 @@
             isHovered = false;
             updateIslandState();
         });
-
-        // Prevent scroll leakage from settings panel to parent site page
-        wrap.addEventListener('wheel', (e) => {
-            if (settingsDialog && settingsDialog.open) return;
-            if (!wrap.classList.contains('sfx-settings-open')) return;
-
-            const scrollContainer = wrap.querySelector('.sfx-settings-scroll-container');
-            if (!scrollContainer) return;
-
-            const isInsideScroll = e.target.closest('.sfx-settings-scroll-container');
-            if (!isInsideScroll) {
-                // Scroll happened on settings background/header - prevent scrolling the main site page
-                e.preventDefault();
-                return;
-            }
-
-            // Scroll happened inside the scroll container - prevent scroll leakage at boundaries
-            const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
-            const delta = e.deltaY;
-
-            if (delta < 0 && scrollTop <= 0) {
-                // Scrolling up at the top limit
-                e.preventDefault();
-            } else if (delta > 0 && scrollTop + clientHeight >= scrollHeight - 0.5) {
-                // Scrolling down at the bottom limit
-                e.preventDefault();
-            }
-        }, { passive: false });
 
         // Focus listeners
         input.addEventListener('focus', () => {
@@ -5802,16 +5884,7 @@
         settingsBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             wrap.classList.add('sfx-settings-open');
-            if (settingsDialog) openSettingsDialog();
-            if (inputTmdbReadToken) {
-                const { readToken } = getTmdbCredentials();
-                inputTmdbReadToken.value = readToken;
-            }
-            if (inputTmdbApiKey) {
-                const { apiKey } = getTmdbCredentials();
-                inputTmdbApiKey.value = apiKey;
-            }
-            updateIslandState();
+            openSettingsDialog();
         });
 
         settingsCloseBtn.addEventListener('click', (e) => {
@@ -5986,32 +6059,14 @@
             }
         }
 
-        if (inputTmdbReadToken) {
-            const { readToken } = getTmdbCredentials();
-            inputTmdbReadToken.value = readToken;
-            ['input', 'change', 'blur', 'paste', 'keyup'].forEach(evtType => {
-                inputTmdbReadToken.addEventListener(evtType, () => saveTmdbCredentials(false));
-            });
-            inputTmdbReadToken.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveTmdbCredentials(true);
-                }
-            });
-        }
-
-        if (inputTmdbApiKey) {
-            const { apiKey } = getTmdbCredentials();
-            inputTmdbApiKey.value = apiKey;
-            ['input', 'change', 'blur', 'paste', 'keyup'].forEach(evtType => {
-                inputTmdbApiKey.addEventListener(evtType, () => saveTmdbCredentials(false));
-            });
-            inputTmdbApiKey.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveTmdbCredentials(true);
-                }
-            });
+        let tmdbSaveTimer;
+        const saveTmdbNow = (feedback) => { clearTimeout(tmdbSaveTimer); saveTmdbCredentials(feedback); };
+        for (const [el, key] of [[inputTmdbReadToken, 'readToken'], [inputTmdbApiKey, 'apiKey']]) {
+            if (!el) continue;
+            el.value = getTmdbCredentials()[key];
+            el.addEventListener('input', () => { clearTimeout(tmdbSaveTimer); tmdbSaveTimer = setTimeout(() => saveTmdbCredentials(false), 300); });
+            el.addEventListener('change', () => saveTmdbNow(false));
+            el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveTmdbNow(true); } });
         }
 
         if (btnSaveTmdb) {
@@ -11631,7 +11686,7 @@
                                                 <span class="sfx-media-release-year" id="sfx-media-hero-year"></span>
                                             </div>
                                             <div class="sfx-media-meta-line" id="sfx-media-meta-line"></div>
-                                            
+
                                             <!-- Scores & Trailer Row -->
                                             <div class="sfx-media-scores-actions-row">
                                                 <!-- TMDB User Score -->
