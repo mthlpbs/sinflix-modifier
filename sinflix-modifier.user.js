@@ -71,6 +71,9 @@
     // Module-level callback to refresh Completed Dramas Old View UI when toggled in settings
     let syncCompletedOldViewFn = null;
 
+    const sfxSettingCache = new Map();
+    const sfxIsBlank = v => v === undefined || v === null || v === '';
+
     // Completed Korean Dramas dynamic sub-site URL discovery (twice-weekly refresh)
     const COMPLETED_SUBSITE_URLS_KEY = 'sfx-completed-subsite-urls';
     const COMPLETED_SUBSITE_UPDATED_AT_KEY = 'sfx-completed-subsite-urls-updated-at';
@@ -6497,6 +6500,9 @@
         #sfx-settings-dialog #sfx-island-settings-close:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
         #sfx-settings-dialog #sfx-island-settings-close svg { width: 14px; height: 14px; fill: currentColor; }
         #sfx-settings-dialog :is(button, a):focus, #sfx-settings-dialog :is(button, a):focus-visible { outline: none !important; }
+        @keyframes sfx-settings-sheet-in { from { transform: translateY(100%); } }
+        #sfx-settings-dialog .sfx-settings-about { padding: 18px 20px; border-radius: 14px; background: #ffffff0d; line-height: 1.7; }
+        #sfx-settings-dialog .sfx-settings-about a { color: #8ecaff; }
         #sfx-settings-dialog .sfx-settings-empty { padding: 48px 20px; text-align: center; color: rgba(235, 235, 245, 0.55); font-size: 13.5px; }
         #sfx-corner-status {
             position: fixed;
@@ -6517,7 +6523,8 @@
         }
         #sfx-corner-status button { margin: 8px 4px 0 0; padding: 7px 12px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: #fff; cursor: pointer; }
         @media (max-width: 680px) {
-            #sfx-settings-dialog { width: calc(100vw - 20px); height: calc(100dvh - 24px); border-radius: 18px; }
+            #sfx-settings-dialog { width: 100%; max-width: 100%; height: min(92dvh, 820px); margin: auto 0 0; border-radius: 20px 20px 0 0; border-bottom: 0; }
+            #sfx-settings-dialog[open] { animation: sfx-settings-sheet-in .3s cubic-bezier(.2, .9, .3, 1); }
             #sfx-settings-dialog .sfx-settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
             #sfx-settings-dialog .sfx-settings-sidebar { padding: 14px 12px 10px; }
             #sfx-settings-dialog nav { flex: none; flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
@@ -6721,35 +6728,23 @@
     }
 
     function getSetting(key, defaultValue) {
-        let val = undefined;
-        let fromGM = false;
-        let fromLS = false;
-        if (typeof GM_getValue !== 'undefined') {
-            try {
-                val = GM_getValue(key);
-                if (val !== undefined && val !== null && val !== '') {
-                    fromGM = true;
-                }
-            } catch (e) {
-                console.warn('SinFlixModifier GM_getValue error:', e);
-            }
+        if (sfxSettingCache.has(key)) {
+            const cached = sfxSettingCache.get(key);
+            return sfxIsBlank(cached) ? defaultValue : cached;
         }
-        if (val === undefined || val === null || val === '') {
+        let val, fromGM = false, fromLS = false;
+        if (typeof GM_getValue !== 'undefined') {
+            try { val = GM_getValue(key); fromGM = !sfxIsBlank(val); }
+            catch (e) { console.warn('SinFlixModifier GM_getValue error:', e); }
+        }
+        if (sfxIsBlank(val)) {
             try {
                 const lsVal = localStorage.getItem(key);
-                if (lsVal !== null && lsVal !== undefined && lsVal !== '') {
-                    try {
-                        val = JSON.parse(lsVal);
-                    } catch (e) {
-                        val = lsVal;
-                    }
-                    if (val !== undefined && val !== null && val !== '') {
-                        fromLS = true;
-                    }
+                if (!sfxIsBlank(lsVal)) {
+                    try { val = JSON.parse(lsVal); } catch (e) { val = lsVal; }
+                    fromLS = !sfxIsBlank(val);
                 }
-            } catch (e) {
-                console.warn('SinFlixModifier localStorage error:', e);
-            }
+            } catch (e) { console.warn('SinFlixModifier localStorage error:', e); }
         }
         let finalVal = (val !== undefined && val !== null && val !== '') ? val : defaultValue;
         if (typeof defaultValue === 'boolean' && typeof finalVal === 'string') {
@@ -6764,39 +6759,30 @@
                 }
             } catch (e) {}
         } else if (fromLS && !fromGM && typeof GM_setValue !== 'undefined') {
-            try {
-                GM_setValue(key, finalVal);
-            } catch (e) {}
+            try { GM_setValue(key, finalVal); } catch (e) {}
         }
+        sfxSettingCache.set(key, sfxIsBlank(val) ? undefined : finalVal);
         return finalVal;
     }
 
-
     function setSetting(key, value) {
+        sfxSettingCache.set(key, value);
         if (typeof GM_setValue !== 'undefined') {
-            try {
-                GM_setValue(key, value);
-            } catch (e) {
-                console.warn('SinFlixModifier GM_setValue error:', e);
-            }
+            try { GM_setValue(key, value); } catch (e) { console.warn('SinFlixModifier GM_setValue error:', e); }
         }
-        try {
-            localStorage.setItem(key, JSON.stringify(value));
-        } catch (e) {
-            console.warn('SinFlixModifier localStorage.setItem error:', e);
-        }
+        try { localStorage.setItem(key, JSON.stringify(value)); }
+        catch (e) { console.warn('SinFlixModifier localStorage.setItem error:', e); }
     }
 
+    let sfxBackToTopShown = null;
     function updateBackToTopVisibility() {
         const topBtn = document.getElementById('sfx-back-to-top');
-        if (topBtn) {
-            const isEnabled = getSetting('sfx-back-to-top-enabled', true);
-            if (isEnabled && window.scrollY > 300) {
-                topBtn.classList.add('sfx-show');
-            } else {
-                topBtn.classList.remove('sfx-show');
-            }
-        }
+        const show = !!topBtn && getSetting('sfx-back-to-top-enabled', true) && window.scrollY > 300;
+        if (show === sfxBackToTopShown) return;
+        sfxBackToTopShown = show;
+        if (topBtn) topBtn.classList.toggle('sfx-show', show);
+        // Lifts the chat/settings stack above the back-to-top button.
+        document.documentElement.classList.toggle('sfx-btt-visible', show);
     }
 
     function downloadHostLabel(href) {
@@ -6860,8 +6846,25 @@
         }
     }
 
+    let sfxActiveNote = null;
+    let sfxNoteListenersBound = false;
+    function bindProjectNoteListeners() {
+        if (sfxNoteListenersBound) return;
+        sfxNoteListenersBound = true;
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && sfxActiveNote && sfxActiveNote.isOpen()) { sfxActiveNote.close(); e.preventDefault(); } });
+        document.addEventListener('pointerdown', e => { const n = sfxActiveNote; if (n && n.isOpen() && !n.trigger.contains(e.target) && !n.tip.contains(e.target)) n.close(); });
+        window.addEventListener('resize', () => { if (sfxActiveNote && sfxActiveNote.isOpen()) sfxActiveNote.position(); });
+        window.addEventListener('scroll', () => {
+            const n = sfxActiveNote;
+            if (!n || !n.isOpen()) return;
+            const r = n.trigger.getBoundingClientRect();
+            if (r.bottom < 0 || r.top > innerHeight) n.close(); else n.position();
+        }, { passive: true });
+    }
+
     function enhanceProjectNotes(root) {
         if (!root) return;
+        bindProjectNoteListeners();
         let index = document.querySelectorAll('.sfx-project-note').length;
         for (const note of root.querySelectorAll('span[style]')) {
             if (note.closest('.sfx-project-note') || note.style.color !== 'orange') continue;
@@ -6919,7 +6922,10 @@
                 tip.classList.remove('sfx-note-open');
                 trigger.setAttribute('aria-expanded', 'false');
             };
+            const noteApi = { trigger, tip, isOpen, close, position };
             const show = () => {
+                if (sfxActiveNote && sfxActiveNote !== noteApi) sfxActiveNote.close();
+                sfxActiveNote = noteApi;
                 clearTimeout(closeTimer);
                 if (nativePopover && !isOpen()) tip.showPopover();
                 else if (!nativePopover) tip.classList.add('sfx-note-open');
@@ -6936,16 +6942,10 @@
                 tip.addEventListener('pointerleave', scheduleClose);
             }
             trigger.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); show(); });
-            tip.addEventListener('toggle', () => { trigger.setAttribute('aria-expanded', String(isOpen())); if (isOpen()) position(); });
-            document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) { close(); e.preventDefault(); } });
-            document.addEventListener('pointerdown', e => { if (e.button === 0 && isOpen() && !trigger.contains(e.target) && !tip.contains(e.target)) close(); });
-            window.addEventListener('resize', () => { if (isOpen()) position(); });
-            window.addEventListener('scroll', () => {
-                if (!isOpen()) return;
-                const r = trigger.getBoundingClientRect();
-                if (r.bottom < 0 || r.top > innerHeight) close();
-                else position();
-            }, { passive: true });
+            tip.addEventListener('toggle', () => {
+                trigger.setAttribute('aria-expanded', String(isOpen()));
+                if (isOpen()) { sfxActiveNote = noteApi; position(); }
+            });
         }
     }
 
@@ -6980,8 +6980,10 @@
             ['links', 'Links & downloads', 'Choose how download links look and open.', '<path d="M10 13a5 5 0 0 0 7.07 0l2.43-2.43a5 5 0 0 0-7.07-7.07L11 4.93"/><path d="M14 11a5 5 0 0 0-7.07 0L4.5 13.43a5 5 0 0 0 7.07 7.07L13 19.07"/>', 'linear-gradient(145deg,#38bdf8,#0a84ff)'],
             ['drama', 'Drama actions', 'Control what happens when you click a drama title.', '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" stroke="none"/>', 'linear-gradient(145deg,#a78bfa,#5e5ce6)'],
             ['tmdb', 'TheMovieDB', 'Connect posters, ratings, trailers, cast, and episodes.', '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6-4.4-4.3 6.1-.9z"/>', 'linear-gradient(145deg,#ff6482,#ff2d55)'],
-            ['hosts', 'Download hosts', 'Customize BuzzHeavier, Transfer.it, pst.moe, and PrivateBin.', '<path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 17.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5"/>', 'linear-gradient(145deg,#ffb340,#ff9500)']
+            ['hosts', 'Download hosts', 'Customize BuzzHeavier, Transfer.it, pst.moe, and PrivateBin.', '<path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 17.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5"/>', 'linear-gradient(145deg,#ffb340,#ff9500)'],
+            ['about', 'About', 'SinFlix Modifier and helpful links.', '<path d="M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0"/>', '#6e8995']
         ];
+        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '26.12.27';
         const dialog = document.createElement('dialog');
         dialog.id = 'sfx-settings-dialog';
         dialog.setAttribute('closedby', 'any');
@@ -6997,6 +6999,11 @@
             <div class="sfx-settings-scroll-container sfx-settings-main">${pages.map(([id, label, description]) => `<section data-settings-panel="${id}" hidden><h2>${label}</h2><p class="sfx-settings-intro">${description}</p></section>`).join('')}<div class="sfx-settings-empty" id="sfx-settings-empty" hidden>No matching settings found.</div></div>
         </div>`;
         dialog.appendChild(close);
+        const aboutBody = document.createElement('div');
+        aboutBody.className = 'sfx-settings-about';
+        aboutBody.innerHTML = `<p>SinFlix Modifier <strong>${escapeHtml(version)}</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>`;
+        dialog.querySelector('[data-settings-panel="about"]').appendChild(aboutBody);
+
         const mapping = { 'General Layout': 'general', 'Drama Title Click Options': 'drama', 'TheMovieDB': 'tmdb', 'Download Enhancements': 'links' };
         for (const { name, group } of groups) {
             const panel = dialog.querySelector(`[data-settings-panel="${mapping[name] || 'hosts'}"]`);
@@ -7004,6 +7011,7 @@
             heading.textContent = name === 'General Layout' ? 'Page & navigation' : name.replace(/ Options$/, '');
             panel.append(heading, group);
         }
+
         const linkGroup = document.createElement('div');
         linkGroup.className = 'sfx-settings-group';
         linkGroup.innerHTML = `<div class="sfx-switch-row"><span class="sfx-switch-label">Show host names for download links</span><label class="sfx-switch"><input type="checkbox" id="sfx-toggle-compact-download-links"><span class="sfx-slider"></span></label></div>`;
@@ -7065,7 +7073,7 @@
 
         const selectPage = id => {
             currentPageId = id;
-            if (searchInput && searchInput.value) {
+            if (searchInput) {
                 searchInput.value = '';
                 resetSearchVisibility();
             }
@@ -7086,6 +7094,19 @@
         };
 
         if (searchInput) {
+            dialog.addEventListener('keydown', e => {
+                if (e.key === '/' && !e.target.matches('input, select, textarea')) {
+                    e.preventDefault();
+                    searchInput.focus();
+                }
+            });
+            dialog.addEventListener('cancel', e => {
+                if (searchInput.value) {
+                    e.preventDefault();
+                    selectPage(currentPageId);
+                    searchInput.blur();
+                }
+            });
             searchInput.addEventListener('input', () => {
                 const q = searchInput.value.trim().toLowerCase();
                 if (!q) {
@@ -7098,9 +7119,11 @@
                     const groupsInPanel = panel.querySelectorAll('.sfx-settings-group');
                     groupsInPanel.forEach(group => {
                         const rows = [...group.querySelectorAll('.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row')];
+                        const heading = group.previousElementSibling;
+                        const headingHit = heading?.tagName === 'H3' && heading.textContent.toLowerCase().includes(q);
                         let groupMatches = 0;
                         rows.forEach(row => {
-                            const match = row.textContent.toLowerCase().includes(q);
+                            const match = headingHit || row.textContent.toLowerCase().includes(q);
                             row.hidden = !match;
                             if (match) groupMatches++;
                         });
@@ -7136,6 +7159,7 @@
     }
 
     function mountCornerControls(wrap) {
+        // Keep this class: the status toasts and island-state logic depend on it.
         wrap.classList.add('sfx-corner-controls');
         const actions = document.createElement('div');
         actions.id = 'sfx-corner-actions';
@@ -7209,8 +7233,8 @@
         const input = wrap.querySelector('#sfx-island-input');
         const prevBtn = wrap.querySelector('#sfx-island-prev');
         const nextBtn = wrap.querySelector('#sfx-island-next');
-        const chatBtn = wrap.querySelector('#sfx-island-chat');
-        const settingsBtn = wrap.querySelector('#sfx-island-settings');
+        const chatBtn = document.getElementById('sfx-island-chat');
+        const settingsBtn = document.getElementById('sfx-island-settings');
         const settingsCloseBtn = wrap.querySelector('#sfx-island-settings-close');
         const toggleInput = wrap.querySelector('#sfx-toggle-back-to-top');
         const toggleBuzzheavier = wrap.querySelector('#sfx-toggle-buzzheavier');
@@ -7273,14 +7297,20 @@
             }
         }
 
-        // Scroll listener
+        // Scroll listener (at most once per animation frame)
+        let scrollTick = false;
         window.addEventListener('scroll', () => {
-            const scrolled = window.scrollY > 80;
-            if (scrolled !== isScrolled) {
-                isScrolled = scrolled;
-                updateIslandState();
-            }
-            updateBackToTopVisibility();
+            if (scrollTick) return;
+            scrollTick = true;
+            requestAnimationFrame(() => {
+                scrollTick = false;
+                const scrolled = window.scrollY > 80;
+                if (scrolled !== isScrolled) {
+                    isScrolled = scrolled;
+                    updateIslandState();
+                }
+                updateBackToTopVisibility();
+            });
         }, { passive: true });
 
         // Hover listeners
@@ -7293,34 +7323,6 @@
             isHovered = false;
             updateIslandState();
         });
-
-        // Prevent scroll leakage from settings panel to parent site page
-        wrap.addEventListener('wheel', (e) => {
-            if (settingsDialog && settingsDialog.open) return;
-            if (!wrap.classList.contains('sfx-settings-open')) return;
-
-            const scrollContainer = wrap.querySelector('.sfx-settings-scroll-container');
-            if (!scrollContainer) return;
-
-            const isInsideScroll = e.target.closest('.sfx-settings-scroll-container');
-            if (!isInsideScroll) {
-                // Scroll happened on settings background/header - prevent scrolling the main site page
-                e.preventDefault();
-                return;
-            }
-
-            // Scroll happened inside the scroll container - prevent scroll leakage at boundaries
-            const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
-            const delta = e.deltaY;
-
-            if (delta < 0 && scrollTop <= 0) {
-                // Scrolling up at the top limit
-                e.preventDefault();
-            } else if (delta > 0 && scrollTop + clientHeight >= scrollHeight - 0.5) {
-                // Scrolling down at the bottom limit
-                e.preventDefault();
-            }
-        }, { passive: false });
 
         // Focus listeners
         input.addEventListener('focus', () => {
@@ -7419,16 +7421,7 @@
         settingsBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             wrap.classList.add('sfx-settings-open');
-            if (settingsDialog) openSettingsDialog();
-            if (inputTmdbReadToken) {
-                const { readToken } = getTmdbCredentials();
-                inputTmdbReadToken.value = readToken;
-            }
-            if (inputTmdbApiKey) {
-                const { apiKey } = getTmdbCredentials();
-                inputTmdbApiKey.value = apiKey;
-            }
-            updateIslandState();
+            openSettingsDialog();
         });
 
         settingsCloseBtn.addEventListener('click', (e) => {
@@ -7623,32 +7616,14 @@
             }
         }
 
-        if (inputTmdbReadToken) {
-            const { readToken } = getTmdbCredentials();
-            inputTmdbReadToken.value = readToken;
-            ['input', 'change', 'blur', 'paste', 'keyup'].forEach(evtType => {
-                inputTmdbReadToken.addEventListener(evtType, () => saveTmdbCredentials(false));
-            });
-            inputTmdbReadToken.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveTmdbCredentials(true);
-                }
-            });
-        }
-
-        if (inputTmdbApiKey) {
-            const { apiKey } = getTmdbCredentials();
-            inputTmdbApiKey.value = apiKey;
-            ['input', 'change', 'blur', 'paste', 'keyup'].forEach(evtType => {
-                inputTmdbApiKey.addEventListener(evtType, () => saveTmdbCredentials(false));
-            });
-            inputTmdbApiKey.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveTmdbCredentials(true);
-                }
-            });
+        let tmdbSaveTimer;
+        const saveTmdbNow = (feedback) => { clearTimeout(tmdbSaveTimer); saveTmdbCredentials(feedback); };
+        for (const [el, key] of [[inputTmdbReadToken, 'readToken'], [inputTmdbApiKey, 'apiKey']]) {
+            if (!el) continue;
+            el.value = getTmdbCredentials()[key];
+            el.addEventListener('input', () => { clearTimeout(tmdbSaveTimer); tmdbSaveTimer = setTimeout(() => saveTmdbCredentials(false), 300); });
+            el.addEventListener('change', () => saveTmdbNow(false));
+            el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveTmdbNow(true); } });
         }
 
         if (btnSaveTmdb) {
@@ -13880,7 +13855,7 @@
                                                 <span class="sfx-media-release-year" id="sfx-media-hero-year"></span>
                                             </div>
                                             <div class="sfx-media-meta-line" id="sfx-media-meta-line"></div>
-                                            
+
                                             <!-- Scores & Trailer Row -->
                                             <div class="sfx-media-scores-actions-row">
                                                 <!-- TMDB User Score -->

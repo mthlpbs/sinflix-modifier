@@ -135,9 +135,9 @@ ${marker}`);
             return;
         }
 
-        const launcher = page.locator('#sfx-corner-launcher');
+        const launcher = page.locator('#sfx-corner-actions');
         const cornerBounds = await launcher.boundingBox();
-        assert(cornerBounds.y < 70 && cornerBounds.x > 1300, 'The dot is in the top-right corner');
+        assert(cornerBounds.y > 900 && cornerBounds.x > 1100, 'The dock is in the bottom-right corner');
         for (const id of ['intro-link', 'script-link', 'directory-link', 'project-raw-link']) {
             assert.equal(await page.locator('#' + id).textContent(), await page.locator('#' + id).getAttribute('href'), 'Informational and side-project links keep their original labels');
         }
@@ -173,7 +173,7 @@ ${marker}`);
         await page.evaluate(() => scrollTo(0, 0));
         await page.mouse.move(5, 5);
         assert(!(await page.locator('#sfx-island-default-view').isVisible()), 'The old search bar stays hidden');
-        assert(!(await page.locator('#sfx-island-settings').isVisible()), 'Only the dot is visible at rest');
+        assert(await page.locator('#sfx-dock-search-btn').isVisible(), 'Search is available in the dock at rest');
         assert.equal(await page.locator('#raw-buzz').textContent(), 'buzzheavier');
         assert.equal(await page.locator('#raw-xgd').textContent(), 'x.gd');
         assert.equal(await page.locator('#raw-0g').textContent(), '0g.gg');
@@ -188,6 +188,13 @@ ${marker}`);
         assert(await settings.evaluate(el => el.matches(':modal')));
         assert(await page.locator('[data-settings-panel="general"]').isVisible());
         await page.screenshot({ path: path.join(screenshotDir, 'settings-general.png') });
+        await page.locator('[data-settings-page="about"]').click();
+        assert(await page.locator('.sfx-settings-about a').isVisible());
+        const search = page.locator('#sfx-settings-search-input');
+        await search.fill('Page & navigation');
+        assert(await page.locator('[data-settings-panel="general"]').isVisible());
+        await search.fill('');
+        assert(await page.locator('.sfx-settings-about a').isVisible());
         await page.locator('[data-settings-page="links"]').click();
         const compactToggle = page.locator('#sfx-toggle-compact-download-links');
         assert(await compactToggle.isChecked(), 'Compact host labels are enabled by default');
@@ -206,7 +213,6 @@ ${marker}`);
         await page.keyboard.press('Escape');
         assert(!(await settings.evaluate(el => el.open)));
         assert.equal(await page.evaluate(() => values['sfx-tmdb-api-key']), 'fixture-updated', 'Closing settings persists credentials');
-        await launcher.click();
         await page.locator('#sfx-island-chat').click();
         assert.equal(await page.evaluate(() => opened.at(-1).url), 'https://my.cbox.ws/sin-flix');
         await page.locator('#sfx-island-settings').click();
@@ -222,11 +228,19 @@ ${marker}`);
         await page.setViewportSize({ width: 1440, height: 1080 });
         await page.mouse.click(5, 5);
         await page.waitForFunction(() => !document.querySelector('#sfx-settings-dialog').open);
+        if (process.argv.includes('--settings')) {
+            assert.deepEqual(errors, []);
+            console.log('PASS: project notes, dock, settings, search, credential saving and mobile layout');
+            return;
+        }
         await page.mouse.move(5, 5);
         await page.locator('#raw-buzz').click();
         assert.equal(await page.evaluate(() => opened.at(-1).url), 'https://buzzheavier.com/label-fixture');
         assert((await page.evaluate(() => opened.at(-1).features)).includes('popup=yes'), 'Existing links honor the saved popup choice');
-        await page.evaluate(() => { values['sfx-download-link-style'] = 'tab'; });
+        await page.locator('#sfx-island-settings').click();
+        await page.locator('[data-settings-page="links"]').click();
+        await page.locator('#sfx-select-download-style').selectOption('tab');
+        await page.keyboard.press('Escape');
         await page.locator('#named-source').click();
         assert.equal(await page.evaluate(() => opened.at(-1).url), 'https://x.gd/private-fixture');
         assert.equal(await page.evaluate(() => opened.at(-1).features), 'noopener,noreferrer');
