@@ -1,15 +1,13 @@
 // ==UserScript==
 // @name         SinFlix Modifier
 // @namespace    https://greasyfork.org/en/users/1490967-asurpbs
-// @version      26.12.6
+// @version      26.12.27
 // @description  Enhances SinFlix pages with Google & MyDramaList search icons, BuzzHeavier ID auto-linking, back-to-top button, inline search, customizable section ordering, and a SinFlix chat button. On BuzzHeavier folder pages: auto-splits episodes by quality (1080p/720p/540p etc.) into separate tables sorted highest-to-lowest. On pst.moe, p.darklab.sh & 0g.gg: clickable links, same-tab opening, and copy-all-links per resolution. On Transfer.it: direct download links, PotPlayer stream integration, and batch copy utilities powered by Dynamic Island. On mega.nz file/folder pages: Dynamic Island pill that opens Fetchrr.io with the link pre-filled. On fetchrr.io: auto-fills the mega link and clicks Parse.
 // @license      MIT
 // @author       asurpbs
-// @match        https://rentry.co/sin-flix
-// @match        https://rentry.co/sin-flix/*
-// @match        https://rentry.co/sin0flix
-// @match        https://rentry.co/sin0flix/*
-// @match        https://text.is/Sinflix
+// @match        https://rentry.co/*
+// @match        https://rentry.org/*
+// @match        https://text.is/*
 // @match        https://pst.moe/paste/*
 // @match        https://*.pst.moe/paste/*
 // @match        https://p.darklab.sh/*
@@ -51,6 +49,9 @@
 // @connect      *.omdbapi.com
 // @connect      mydramalist.com
 // @connect      *.mydramalist.com
+// @connect      rentry.co
+// @connect      rentry.org
+// @connect      text.is
 // @connect      *
 // @run-at       document-start
 // @updateURL https://raw.githubusercontent.com/mthlpbs/sinflix-modifier/refs/heads/main/sinflix-modifier.user.js
@@ -65,6 +66,297 @@
     let bhRunEnhance = null;
     // Module-level reference to transfer.it's debounced enhance runner (set in init())
     let tiRunEnhance = null;
+    // Tracks whether the current page is an active SinFlix page (main or completed sub-site)
+    let isActiveSinFlixPage = false;
+    // Module-level callback to refresh Completed Dramas Old View UI when toggled in settings
+    let syncCompletedOldViewFn = null;
+
+    const sfxSettingCache = new Map();
+    const sfxIsBlank = v => v === undefined || v === null || v === '';
+
+    // Completed Korean Dramas dynamic sub-site URL discovery (twice-weekly refresh)
+    const COMPLETED_SUBSITE_URLS_KEY = 'sfx-completed-subsite-urls';
+    const COMPLETED_SUBSITE_UPDATED_AT_KEY = 'sfx-completed-subsite-urls-updated-at';
+    const COMPLETED_SUBSITE_FAIL_AT_KEY = 'sfx-completed-subsite-urls-fail-at';
+    const COMPLETED_SUBSITE_REFRESH_MS = 3.5 * 24 * 60 * 60 * 1000;
+    const COMPLETED_SUBSITE_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
+    const MAIN_SINFLIX_URLS = [
+        'https://rentry.co/sin-flix',
+        'https://rentry.co/sin0flix',
+        'https://text.is/Sinflix'
+    ];
+    const EXCLUDED_SUBSITE_HOSTS = /(^|\.)(my\.cbox\.ws|cbox\.ws|mydramalist\.com|greasyfork\.org|imdb\.com|themoviedb\.org|youtube\.com|youtu\.be|google\.com)$/i;
+
+    function normalizePageUrl(rawUrl, base = window.location.href) {
+        try {
+            const url = new URL(rawUrl, base);
+            if (!/^https?:$/i.test(url.protocol)) return '';
+            return (url.origin + url.pathname.replace(/\/+$/, '')).toLowerCase();
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function isMainSinFlixUrl(href = window.location.href) {
+        try {
+            const url = new URL(href, window.location.href);
+            const host = url.hostname.toLowerCase();
+            if ((host === 'rentry.co' || host === 'rentry.org') && /^\/sin-?0?flix(?:\/|$)/i.test(url.pathname)) {
+                return true;
+            }
+            if (host === 'text.is' && /^\/sinflix(?:\/|$)/i.test(url.pathname)) {
+                return true;
+            }
+            return false;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function getCachedCompletedSubsiteUrls() {
+        let raw = getSetting(COMPLETED_SUBSITE_URLS_KEY, []);
+        if (typeof raw === 'string') {
+            try {
+                raw = JSON.parse(raw);
+            } catch (_) {
+                raw = [];
+            }
+        }
+        if (!Array.isArray(raw)) return [];
+        const seen = new Set();
+        const result = [];
+        for (const item of raw) {
+            if (typeof item !== 'string') continue;
+            const trimmed = item.trim();
+            const norm = normalizePageUrl(trimmed);
+            if (!norm || seen.has(norm)) continue;
+            seen.add(norm);
+            result.push(trimmed);
+        }
+        return result;
+    }
+
+    function saveCompletedSubsiteUrls(urls, timestamp = Date.now()) {
+        if (!Array.isArray(urls)) return [];
+        const seen = new Set();
+        const cleaned = [];
+        for (const raw of urls) {
+            if (typeof raw !== 'string') continue;
+            const trimmed = raw.trim();
+            const norm = normalizePageUrl(trimmed);
+            if (!norm || seen.has(norm)) continue;
+            seen.add(norm);
+            cleaned.push(trimmed);
+        }
+        setSetting(COMPLETED_SUBSITE_URLS_KEY, cleaned);
+        setSetting(COMPLETED_SUBSITE_UPDATED_AT_KEY, timestamp);
+        return cleaned;
+    }
+
+    function isCachedCompletedSubsiteUrl(href = window.location.href) {
+        const norm = normalizePageUrl(href);
+        if (!norm) return false;
+        return getCachedCompletedSubsiteUrls().some(u => normalizePageUrl(u) === norm);
+    }
+
+    function isSinFlixSiteUrl(href = window.location.href) {
+        return isMainSinFlixUrl(href) || isCachedCompletedSubsiteUrl(href);
+    }
+
+    function findCompletedDramasHeader(root) {
+        if (!root) return null;
+        const byId = root.querySelector('h4[id^="completed-korean-dramas"], h3[id^="completed-korean-dramas"]');
+        if (byId) return byId;
+        const headings = root.querySelectorAll('h1, h2, h3, h4');
+        for (const h of headings) {
+            if (/completed\s+korean\s+dramas/i.test(h.textContent || '')) {
+                return h;
+            }
+        }
+        return null;
+    }
+
+    function extractCompletedSectionElements(article) {
+        const header = findCompletedDramasHeader(article);
+        if (!header) return { header: null, warningEl: null, contentEls: [] };
+        let warningEl = null;
+        const contentEls = [];
+        let el = header.nextElementSibling;
+        while (el) {
+            if (/^H[1-4]$/i.test(el.tagName) || el.tagName === 'HR') break;
+            if (el.id === 'sfx-old-view-bar' || el.id === 'sfx-completed-dramas-container' || el.classList?.contains('sfx-filter-container')) {
+                el = el.nextElementSibling;
+                continue;
+            }
+            if (!warningEl && el.tagName === 'P' && (el.querySelector('span[style*="color:orange"]') || /dead links/i.test(el.textContent || ''))) {
+                warningEl = el;
+            } else {
+                contentEls.push(el);
+            }
+            el = el.nextElementSibling;
+        }
+        return { header, warningEl, contentEls };
+    }
+
+    function extractDramaItemsFromElements(elements) {
+        const items = [];
+        for (const el of elements || []) {
+            if (!el) continue;
+            const childNodes = Array.from(el.childNodes);
+            let currentNodes = [];
+            const flush = () => {
+                const hasContent = currentNodes.some(n => {
+                    if (n.nodeType === Node.ELEMENT_NODE) return true;
+                    if (n.nodeType === Node.TEXT_NODE && n.textContent.trim().length > 0) return true;
+                    return false;
+                });
+                if (hasContent) {
+                    const text = currentNodes.map(n => n.textContent || '').join('');
+                    const epMatch = text.match(/\((\d+)\s*ep\b/i);
+                    const episodes = epMatch ? parseInt(epMatch[1], 10) : null;
+                    const hasListingMarker = episodes !== null || /\[[^\]]*\b(?:\d{3,4}p|4k)\b/i.test(text);
+                    items.push({ nodes: currentNodes, text, episodes, hasListingMarker });
+                }
+                currentNodes = [];
+            };
+            if (el.tagName === 'LI' || el.tagName === 'DIV') {
+                for (const node of childNodes) {
+                    if (node.nodeName === 'BR') flush();
+                    else currentNodes.push(node);
+                }
+                flush();
+            } else if (el.tagName === 'P') {
+                for (const node of childNodes) {
+                    if (node.nodeName === 'BR') flush();
+                    else currentNodes.push(node);
+                }
+                flush();
+            } else if (el.tagName === 'UL' || el.tagName === 'OL') {
+                for (const li of el.querySelectorAll('li')) {
+                    currentNodes = Array.from(li.childNodes);
+                    flush();
+                }
+            }
+        }
+        return items;
+    }
+
+    function extractCompletedSubsiteLinksFromDoc(doc, baseUrl = window.location.href) {
+        if (!doc) return [];
+        const article = doc.querySelector('.entry-text article') || doc.querySelector('article') || doc.body;
+        if (!article) return [];
+        const { contentEls } = extractCompletedSectionElements(article);
+        if (!contentEls.length) return [];
+        const items = extractDramaItemsFromElements(contentEls);
+        if (items.some(i => i.hasListingMarker)) return [];
+        const seen = new Set();
+        const links = [];
+        for (const el of contentEls) {
+            for (const a of el.querySelectorAll('a[href]')) {
+                const rawHref = a.getAttribute('href');
+                if (!rawHref) continue;
+                let resolved;
+                try {
+                    resolved = new URL(rawHref, baseUrl);
+                } catch (_) {
+                    continue;
+                }
+                if (!/^https?:$/i.test(resolved.protocol)) continue;
+                if (isMainSinFlixUrl(resolved.href)) continue;
+                if (EXCLUDED_SUBSITE_HOSTS.test(resolved.hostname)) continue;
+                const norm = normalizePageUrl(resolved.href);
+                if (!norm || seen.has(norm)) continue;
+                seen.add(norm);
+                links.push({ url: resolved.href, label: (a.textContent || resolved.href).trim() });
+            }
+        }
+        return links;
+    }
+
+    function isPotentialSinFlixCompletedSubsite(doc = document) {
+        if (!doc) return false;
+        const article = doc.querySelector('.entry-text article');
+        if (!article) return false;
+        if (!findCompletedDramasHeader(article)) return false;
+        const anchors = article.querySelectorAll('a[href]');
+        for (const a of anchors) {
+            const href = a.getAttribute('href');
+            if (!href) continue;
+            try {
+                const resolved = new URL(href, window.location.href);
+                if (isMainSinFlixUrl(resolved.href)) return true;
+            } catch (_) {}
+        }
+        if (/sinflix/i.test(doc.title || '')) return true;
+        for (const h of article.querySelectorAll('h4, h3, h2, h1')) {
+            if (/sinflix/i.test(h.textContent || '')) return true;
+        }
+        return false;
+    }
+
+    let subsiteRefreshPromise = null;
+    function refreshCompletedSubsiteUrls({ force = false } = {}) {
+        const cached = getCachedCompletedSubsiteUrls();
+        const lastUpdated = Number(getSetting(COMPLETED_SUBSITE_UPDATED_AT_KEY, 0)) || 0;
+        const now = Date.now();
+        if (!force && cached.length > 0 && now - lastUpdated < COMPLETED_SUBSITE_REFRESH_MS) {
+            return Promise.resolve(cached);
+        }
+        if (!force) {
+            const lastFail = Number(getSetting(COMPLETED_SUBSITE_FAIL_AT_KEY, 0)) || 0;
+            if (lastFail > 0 && now - lastFail < COMPLETED_SUBSITE_FAIL_COOLDOWN_MS) {
+                return Promise.resolve(cached);
+            }
+        }
+        if (subsiteRefreshPromise) return subsiteRefreshPromise;
+        subsiteRefreshPromise = (async () => {
+            try {
+                for (const mainUrl of MAIN_SINFLIX_URLS) {
+                    try {
+                        const html = await makeSfxRequest(mainUrl);
+                        if (!html) continue;
+                        const doc = new DOMParser().parseFromString(html, 'text/html');
+                        const found = extractCompletedSubsiteLinksFromDoc(doc, mainUrl);
+                        if (found.length > 0) {
+                            return saveCompletedSubsiteUrls(found.map(f => f.url));
+                        }
+                    } catch (_) {
+                        // Try next mirror URL
+                    }
+                }
+                setSetting(COMPLETED_SUBSITE_FAIL_AT_KEY, Date.now());
+                return cached;
+            } finally {
+                subsiteRefreshPromise = null;
+            }
+        })();
+        return subsiteRefreshPromise;
+    }
+
+    function sanitizeImportedNode(node) {
+        if (!node) return null;
+        if (node.nodeType === Node.TEXT_NODE) return node;
+        if (node.nodeType !== Node.ELEMENT_NODE) return null;
+        const tag = node.tagName.toUpperCase();
+        if (['SCRIPT', 'IFRAME', 'STYLE', 'OBJECT', 'EMBED', 'LINK', 'META'].includes(tag)) {
+            return null;
+        }
+        for (const bad of Array.from(node.querySelectorAll('script, iframe, style, object, embed, link, meta'))) {
+            bad.remove();
+        }
+        const elements = [node, ...Array.from(node.querySelectorAll('*'))];
+        for (const el of elements) {
+            for (const attr of Array.from(el.attributes)) {
+                const name = attr.name.toLowerCase();
+                if (name.startsWith('on')) {
+                    el.removeAttribute(attr.name);
+                } else if ((name === 'href' || name === 'src' || name === 'action') && /^\s*(?:javascript|vbscript):/i.test(attr.value)) {
+                    el.removeAttribute(attr.name);
+                }
+            }
+        }
+        return node;
+    }
 
     // TheMovieDB default credentials (empty by default - must be provided by user)
     const DEFAULT_TMDB_READ_TOKEN = '';
@@ -125,8 +417,8 @@
         });
     }
 
-    // Inject custom CSS styling
-    let css = `
+    // Inject custom CSS styling (gated by site so unrelated rentry.co/text.is pages stay untouched)
+    let baseCss = `
 
         /* --- Responsive CSS Variables --- */
         :root {
@@ -473,58 +765,82 @@
             box-shadow: 0 0 6px rgba(0, 230, 118, 0.8);
         }
 
-        /* --- Back to Top Floating Button --- */
+        /* --- Back to Top Floating Button (aligned above Liquid Glass dock) --- */
         #sfx-back-to-top {
             position: fixed;
-            bottom: 24px;
-            right: 24px;
+            bottom: calc(max(20px, env(safe-area-inset-bottom)) + 58px);
+            right: max(20px, env(safe-area-inset-right));
             width: 42px;
             height: 42px;
             border-radius: 50%;
-            background: rgba(15, 15, 20, 0.75);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-            backdrop-filter: blur(20px) saturate(180%);
-            -webkit-backdrop-filter: blur(20px) saturate(180%);
+            background: rgba(24, 24, 28, 0.74);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
 
             display: flex;
             align-items: center;
             justify-content: center;
-            color: rgba(255, 255, 255, 0.65);
+            color: rgba(255, 255, 255, 0.85);
             cursor: pointer;
-            z-index: 9999;
+            z-index: 9998;
 
             /* Animation states */
             opacity: 0;
-            transform: translateY(15px) translateZ(0);
+            transform: translateY(10px) scale(0.92) translateZ(0);
             pointer-events: none;
             will-change: opacity, transform;
             transition:
-                opacity 0.3s cubic-bezier(0.25, 1, 0.5, 1),
-                transform 0.3s cubic-bezier(0.25, 1, 0.5, 1),
-                background-color 0.2s,
-                color 0.2s;
+                opacity 0.26s cubic-bezier(0.25, 1, 0.5, 1),
+                transform 0.26s cubic-bezier(0.25, 1, 0.5, 1),
+                background-color 0.18s ease,
+                border-color 0.18s ease,
+                color 0.18s ease;
         }
 
         #sfx-back-to-top.sfx-show {
             opacity: 1;
-            transform: translateY(0) translateZ(0);
+            transform: translateY(0) scale(1) translateZ(0);
             pointer-events: auto;
         }
 
         #sfx-back-to-top:hover {
-            background-color: rgba(15, 15, 20, 0.9);
+            background-color: rgba(40, 40, 46, 0.86);
+            border-color: rgba(255, 255, 255, 0.26);
             color: #ffffff;
         }
 
+        #sfx-back-to-top:active {
+            transform: scale(0.94) translateZ(0);
+        }
+
         #sfx-back-to-top svg {
-            width: 16px;
-            height: 16px;
+            width: 17px;
+            height: 17px;
             fill: none;
             stroke: currentColor;
-            stroke-width: 2.5;
+            stroke-width: 2.2;
             stroke-linecap: round;
             stroke-linejoin: round;
+        }
+
+        html:not(.dark-mode) #sfx-back-to-top {
+            background: rgba(250, 250, 252, 0.82);
+            border-color: rgba(0, 0, 0, 0.1);
+            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+            color: #1c1c1e;
+        }
+
+        html:not(.dark-mode) #sfx-back-to-top:hover {
+            background: rgba(255, 255, 255, 0.94);
+            color: #000000;
+        }
+
+        body:has(#sfx-island-wrap.sfx-search-open) #sfx-back-to-top {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(6px) scale(0.92) translateZ(0);
         }
 
         /* --- Settings Panel Styles --- */
@@ -896,7 +1212,7 @@
         #sfx-popover-menu #sfx-popover-copy { flex: 0 0 36px; padding: 7px; }
         #sfx-popover-menu #sfx-popover-mdl-copy { background: #b8d8ed; color: #182633; border-color: #b8d8ed; }
         #sfx-popover-menu .sfx-popover-copy-btn svg { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-        #sfx-popover-menu button:focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
+        #sfx-popover-menu button:focus, #sfx-popover-menu button:focus-visible { outline: none !important; }
         #sfx-popover-menu button[aria-disabled="true"] { cursor: progress; opacity: .7; }
         #sfx-popover-menu .sfx-popover-status { margin: -4px 0 0; color: #c5ced9; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
         #sfx-popover-menu .sfx-popover-status:empty { margin-top: -10px; }
@@ -1133,13 +1449,11 @@
         }
 
         /* Actor & Media View Sticky Header Transitions */
-        #sfx-tmdb-modal-backdrop.sfx-actor-mode #sfx-tmdb-copy-btn,
         #sfx-tmdb-modal-backdrop.sfx-actor-mode .sfx-header-search-capsule,
         #sfx-tmdb-modal-backdrop.sfx-actor-mode .sfx-tmdb-search-icons {
             display: none !important;
         }
-        /* Hide search icons and copy button while loading details */
-        #sfx-tmdb-modal-backdrop.sfx-loading #sfx-tmdb-copy-btn,
+        /* Hide search icons while loading details */
         #sfx-tmdb-modal-backdrop.sfx-loading .sfx-header-search-capsule,
         #sfx-tmdb-modal-backdrop.sfx-loading .sfx-tmdb-search-icons {
             display: none !important;
@@ -1157,11 +1471,6 @@
             transform: translateY(6px);
             transition: opacity 0.25s ease, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
             pointer-events: none;
-        }
-        #sfx-tmdb-modal-backdrop:not(.sfx-actor-mode) #sfx-tmdb-copy-btn {
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.22s ease;
         }
 
         /* Scrolled state: Actor mode */
@@ -1189,10 +1498,6 @@
         #sfx-tmdb-modal-backdrop:not(.sfx-actor-mode).sfx-header-scrolled .sfx-tmdb-title {
             opacity: 1;
             transform: translateY(0);
-            pointer-events: auto;
-        }
-        #sfx-tmdb-modal-backdrop:not(.sfx-actor-mode).sfx-header-scrolled #sfx-tmdb-copy-btn {
-            opacity: 1;
             pointer-events: auto;
         }
 
@@ -1253,37 +1558,6 @@
         .sfx-header-search-capsule .sfx-popover-icon-btn:hover {
             transform: scale(1.1);
             background: rgba(255, 255, 255, 0.16) !important;
-        }
-
-        .sfx-tmdb-copy-btn {
-            background: rgba(255, 255, 255, 0.07);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            outline: none;
-            cursor: pointer;
-            width: 26px;
-            height: 26px;
-            border-radius: 7px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            color: rgba(255, 255, 255, 0.7);
-            flex-shrink: 0;
-            padding: 0;
-            transition: all 0.18s ease;
-        }
-        .sfx-tmdb-copy-btn:hover {
-            background: rgba(255, 255, 255, 0.15);
-            color: #ffffff;
-            border-color: rgba(255, 255, 255, 0.25);
-            transform: scale(1.05);
-        }
-        .sfx-tmdb-copy-btn:active {
-            transform: scale(0.92);
-        }
-        .sfx-tmdb-copy-btn svg {
-            width: 14px;
-            height: 14px;
-            fill: currentColor;
         }
 
         .sfx-tmdb-header-actions {
@@ -1349,49 +1623,94 @@
         }
 
 
-        /* Loading follows the same unboxed poster, actions, overview, and cast layout. */
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-loading { display: flex; flex-direction: column; align-items: stretch; width: 100%; padding: 0; box-sizing: border-box; }
-        #sfx-tmdb-modal-backdrop .sfx-load-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 26px 30px; width: 100%; animation: sfxLoadBreathe 1.8s ease-in-out infinite alternate; }
-        #sfx-tmdb-modal-backdrop .sfx-load-block { display: block; box-sizing: border-box; background: #ffffff12; border: 1px solid #ffffff0a; border-radius: 8px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-poster { aspect-ratio: 2 / 3; border-radius: 20px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-info { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px; min-width: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-load-title { width: 80%; height: 34px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-line { width: 100%; height: 13px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-meta { width: 65%; }
-        #sfx-tmdb-modal-backdrop .sfx-load-chips, #sfx-tmdb-modal-backdrop .sfx-load-ratings { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
-        #sfx-tmdb-modal-backdrop .sfx-load-chips i { width: 82px; height: 24px; border-radius: 24px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-ratings { margin-top: 8px; gap: 18px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-ratings i { width: 58px; height: 58px; border-radius: 50%; }
-        #sfx-tmdb-modal-backdrop .sfx-load-ratings i + i { width: 74px; height: 40px; align-self: center; border-radius: 10px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-actions i { width: 120px; height: 46px; border-radius: 32px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-actions i:first-child { width: 58px; height: 58px; border-radius: 50%; }
-        #sfx-tmdb-modal-backdrop .sfx-load-overview { grid-column: 1 / -1; display: grid; gap: 14px; min-width: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-load-heading { width: 140px; height: 24px; margin-bottom: 4px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-overview i:last-child { width: 72%; }
-        #sfx-tmdb-modal-backdrop .sfx-load-cast { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, minmax(0, 88px)); gap: 18px; margin-top: 8px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-cast i { aspect-ratio: 1; border-radius: 22px; }
-        #sfx-tmdb-modal-backdrop .sfx-load-status { margin: 22px 0 0; color: #d0d3df; font-size: 13px; line-height: 1.5; }
-        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-layout { grid-template-columns: 140px minmax(0, 1fr); }
-        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-poster { width: 140px; aspect-ratio: 1; border-radius: 50%; grid-row: 1 / span 2; }
-        #sfx-tmdb-modal-backdrop[data-loading-view="person"] :is(.sfx-load-ratings, .sfx-load-actions, .sfx-load-chips) { display: none; }
-        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-overview { grid-column: 2; }
-        #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-cast i { aspect-ratio: 2 / 3; }
-        @keyframes sfxLoadBreathe { from { opacity: .6; } to { opacity: 1; } }
-        @container sfx-view (max-width: 600px) {
-            #sfx-tmdb-modal-backdrop .sfx-load-layout { grid-template-columns: 104px minmax(0, 1fr); gap: 22px 18px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-info { gap: 12px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-title { width: 100%; height: 28px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-ratings { gap: 8px; margin-top: 0; }
-            #sfx-tmdb-modal-backdrop .sfx-load-ratings i, #sfx-tmdb-modal-backdrop .sfx-load-ratings i + i { width: 32px; height: 32px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-chips i { width: 48px; height: 18px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-actions { gap: 8px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-actions i { width: 104px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-actions i:first-child { width: 46px; height: 46px; }
-            #sfx-tmdb-modal-backdrop .sfx-load-cast { gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-            #sfx-tmdb-modal-backdrop .sfx-load-cast i:nth-child(n+5) { display: none; }
-            #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-layout { grid-template-columns: 88px minmax(0, 1fr); }
-            #sfx-tmdb-modal-backdrop[data-loading-view="person"] .sfx-load-poster { width: 88px; }
+        /* Loading follows the same unboxed poster, actions, overview, and cast layout with Apple-style shimmer & 12-blade spinner. */
+        .sfx-apple-spinner {
+            position: relative;
+            display: inline-block;
+            width: var(--sfx-spin-size, 20px);
+            height: var(--sfx-spin-size, 20px);
+            color: currentColor;
+            flex-shrink: 0;
+        }
+        .sfx-apple-spinner span {
+            position: absolute;
+            left: 50%;
+            top: 0;
+            width: 9%;
+            height: 28%;
+            margin-left: -4.5%;
+            border-radius: 999px;
+            background: currentColor;
+            transform-origin: center 178%;
+            animation: sfxAppleSpinFade 1s linear infinite;
+            opacity: 0.22;
+        }
+        .sfx-apple-spinner span:nth-child(1)  { transform: rotate(0deg);   animation-delay: -0.9167s; }
+        .sfx-apple-spinner span:nth-child(2)  { transform: rotate(30deg);  animation-delay: -0.8333s; }
+        .sfx-apple-spinner span:nth-child(3)  { transform: rotate(60deg);  animation-delay: -0.75s; }
+        .sfx-apple-spinner span:nth-child(4)  { transform: rotate(90deg);  animation-delay: -0.6667s; }
+        .sfx-apple-spinner span:nth-child(5)  { transform: rotate(120deg); animation-delay: -0.5833s; }
+        .sfx-apple-spinner span:nth-child(6)  { transform: rotate(150deg); animation-delay: -0.5s; }
+        .sfx-apple-spinner span:nth-child(7)  { transform: rotate(180deg); animation-delay: -0.4167s; }
+        .sfx-apple-spinner span:nth-child(8)  { transform: rotate(210deg); animation-delay: -0.3333s; }
+        .sfx-apple-spinner span:nth-child(9)  { transform: rotate(240deg); animation-delay: -0.25s; }
+        .sfx-apple-spinner span:nth-child(10) { transform: rotate(270deg); animation-delay: -0.1667s; }
+        .sfx-apple-spinner span:nth-child(11) { transform: rotate(300deg); animation-delay: -0.0833s; }
+        .sfx-apple-spinner span:nth-child(12) { transform: rotate(330deg); animation-delay: 0s; }
+        @keyframes sfxAppleSpinFade {
+            0%   { opacity: 1; }
+            100% { opacity: 0.16; }
+        }
+        @keyframes sfxSkeletonShimmer {
+            0%   { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+        @keyframes sfxViewReveal {
+            from { opacity: 0; transform: translateY(10px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        .sfx-img-skeleton {
+            background: linear-gradient(
+                100deg,
+                rgba(255, 255, 255, 0.05) 22%,
+                rgba(255, 255, 255, 0.14) 50%,
+                rgba(255, 255, 255, 0.05) 78%
+            ) !important;
+            background-size: 220% 100% !important;
+            animation: sfxSkeletonShimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite !important;
+        }
+        .sfx-lazy-img {
+            opacity: 0;
+            transition: opacity 0.32s ease;
+        }
+        .sfx-lazy-img.sfx-img-loaded {
+            opacity: 1;
+        }
+        .sfx-sr-only {
+            position: absolute !important;
+            width: 1px !important;
+            height: 1px !important;
+            padding: 0 !important;
+            margin: -1px !important;
+            overflow: hidden !important;
+            clip: rect(0, 0, 0, 0) !important;
+            white-space: nowrap !important;
+            border: 0 !important;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-loading {
+            position: absolute;
+            inset: 0;
+            z-index: 35;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            height: 100%;
+            min-height: 100%;
+            padding: 0;
+            box-sizing: border-box;
+            background: var(--sfx-view-surface, #141417);
+            color: rgba(255, 255, 255, 0.72);
         }
 
         /* Content Area & Sections (Vertical Stack) */
@@ -2133,6 +2452,25 @@
             border-color: rgba(255, 255, 255, 0.35);
             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
         }
+        .sfx-season-card.sfx-season-current .sfx-season-poster-wrap {
+            border-color: rgba(var(--sfx-accent-rgb, 255, 255, 255), 0.72);
+            box-shadow: 0 0 0 2px rgba(var(--sfx-accent-rgb, 255, 255, 255), 0.25), 0 8px 24px rgba(0, 0, 0, 0.55);
+        }
+        .sfx-season-current-badge {
+            position: absolute;
+            bottom: 7px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 650;
+            letter-spacing: 0.01em;
+            color: #111114;
+            background: rgba(255, 255, 255, 0.92);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+            white-space: nowrap;
+        }
         .sfx-season-poster {
             width: 100%;
             height: 100%;
@@ -2379,9 +2717,13 @@
             overflow: hidden;
         }
         .sfx-episodes-loading, .sfx-episodes-empty {
-            color: rgba(255, 255, 255, 0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            color: rgba(255, 255, 255, 0.65);
             font-size: 13px;
-            padding: 24px;
+            padding: 28px 24px;
             text-align: center;
             width: 100%;
             box-sizing: border-box;
@@ -3853,65 +4195,101 @@
             fill: currentColor !important;
         }
 
-        /* --- BuzzHeavier Quality Split Tables --- */
+        /* --- BuzzHeavier Quality Split Tables (macOS-refined) --- */
         .sfx-quality-section {
-            margin-bottom: 24px;
+            margin-bottom: 22px;
         }
         .sfx-quality-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin: 24px 0 12px 0;
-            padding: 8px 12px 8px 16px;
-            background: rgba(255, 255, 255, 0.03) !important;
-            border: 1px solid rgba(255, 255, 255, 0.06) !important;
-            border-radius: 16px;
-            backdrop-filter: blur(20px) saturate(180%);
-            -webkit-backdrop-filter: blur(20px) saturate(180%);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+            gap: 12px;
+            flex-wrap: wrap;
+            min-height: 44px;
+            margin: 18px 0 0 0;
+            padding: 7px 12px 7px 14px;
+            background: rgba(255, 255, 255, 0.045) !important;
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            border-bottom: 0 !important;
+            border-radius: 12px 12px 0 0;
+            backdrop-filter: blur(20px) saturate(160%);
+            -webkit-backdrop-filter: blur(20px) saturate(160%);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
             box-sizing: border-box;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+        }
+        .sfx-quality-header.sfx-bh-toolbar {
+            margin: 12px 0 10px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+            border-radius: 12px;
         }
         .sfx-quality-badge {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 6px 14px;
-            border-radius: 10px;
-            font-size: 13px;
-            font-weight: 700;
-            letter-spacing: 0.5px;
-            color: #fff;
-            background: linear-gradient(135deg, rgba(99,102,241,0.85), rgba(139,92,246,0.85));
-            border: 1px solid rgba(255,255,255,0.12);
-            box-shadow: 0 2px 8px rgba(99,102,241,0.25);
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 650;
+            letter-spacing: 0.01em;
+            color: #e5e7eb;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            font-variant-numeric: tabular-nums;
+            box-shadow: none;
+        }
+        .sfx-quality-badge[data-quality="2160"] {
+            color: #fcd34d;
+            background: rgba(245, 158, 11, 0.15);
+            border-color: rgba(245, 158, 11, 0.34);
+        }
+        .sfx-quality-badge[data-quality="1080"] {
+            color: #7dd3fc;
+            background: rgba(14, 165, 233, 0.16);
+            border-color: rgba(56, 189, 248, 0.34);
+        }
+        .sfx-quality-badge[data-quality="720"] {
+            color: #6ee7b7;
+            background: rgba(16, 185, 129, 0.16);
+            border-color: rgba(52, 211, 153, 0.34);
+        }
+        .sfx-quality-badge[data-quality="540"],
+        .sfx-quality-badge[data-quality="480"],
+        .sfx-quality-badge[data-quality="360"] {
+            color: #cbd5e1;
+            background: rgba(148, 163, 184, 0.14);
+            border-color: rgba(148, 163, 184, 0.28);
         }
         .sfx-quality-badge svg {
-            width: 14px;
-            height: 14px;
+            width: 13px;
+            height: 13px;
             fill: currentColor;
             opacity: 0.9;
         }
         .sfx-quality-info {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 10px;
+            flex-wrap: wrap;
         }
         .sfx-quality-dot {
-            width: 4px;
-            height: 4px;
+            width: 3px;
+            height: 3px;
             border-radius: 50%;
-            background: rgba(255,255,255,0.25);
+            background: rgba(255, 255, 255, 0.28);
             display: inline-block;
         }
         .sfx-quality-meta {
-            font-size: 13px;
-            font-weight: 600;
-            color: rgba(255,255,255,0.85);
+            font-size: 12.5px;
+            font-weight: 550;
+            color: rgba(255, 255, 255, 0.86);
+            font-variant-numeric: tabular-nums;
         }
         .sfx-quality-size {
-            font-size: 13px;
-            font-weight: 600;
-            color: rgba(255,255,255,0.55);
+            font-size: 12.5px;
+            font-weight: 500;
+            color: rgba(255, 255, 255, 0.56);
+            font-variant-numeric: tabular-nums;
         }
         .sfx-bh-copy-all-btn,
         .sfx-bh-select-custom-btn,
@@ -3919,28 +4297,28 @@
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 6px 14px;
-            border-radius: 12px;
+            min-height: 28px;
+            padding: 4px 11px;
+            border-radius: 999px;
             font-size: 12px;
-            font-weight: 600;
+            font-weight: 550;
             cursor: pointer;
             background: rgba(255, 255, 255, 0.08) !important;
-            border: 1px solid rgba(255, 255, 255, 0.1) !important;
-            color: #ffffff !important;
-            transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            color: rgba(255, 255, 255, 0.94) !important;
+            transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
             outline: none;
         }
         .sfx-bh-copy-all-btn:hover,
         .sfx-bh-select-custom-btn:hover,
         .sfx-bh-copy-dropdown-trigger:hover {
             background: rgba(255, 255, 255, 0.15) !important;
-            border-color: rgba(255, 255, 255, 0.18) !important;
-            transform: translateY(-0.5px) scale(1.02);
+            border-color: rgba(255, 255, 255, 0.24) !important;
         }
         .sfx-bh-copy-all-btn:active,
         .sfx-bh-select-custom-btn:active,
         .sfx-bh-copy-dropdown-trigger:active {
-            transform: scale(0.98);
+            transform: scale(0.97);
         }
         .sfx-bh-copy-all-btn svg,
         .sfx-bh-select-custom-btn svg,
@@ -4089,9 +4467,8 @@
         }
     `;
 
-    // Only apply border-radius styling on rentry.co/sin-flix, rentry.co/sin0flix and text.is/Sinflix
-    if (window.location.href.includes('rentry.co/sin-flix') || window.location.href.includes('rentry.co/sin0flix') || window.location.href.includes('text.is/Sinflix')) {
-        css += `
+    // Only apply border-radius, filter bar, and old-view styling on SinFlix pages (main or completed sub-sites)
+    const sinflixCss = `
             /* 10px rounded corners for outer backgrounds */
             .col-12.long-words,
             .entry-text {
@@ -4114,18 +4491,18 @@
                 border-radius: 15px !important;
             }
 
-            /* --- iOS 27 Day/Schedule Headers --- */
+            /* --- Currently Airing Day/Schedule Headers (macOS editorial divider) --- */
             blockquote.sfx-day-header {
                 border-left: none !important;
-                background: rgba(255, 255, 255, 0.03) !important;
-                border: 1px solid rgba(255, 255, 255, 0.08) !important;
-                border-radius: 14px !important;
-                padding: 10px 16px !important;
-                margin: 22px 0 12px 0 !important;
-                display: inline-block !important;
-                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
-                backdrop-filter: blur(20px) saturate(180%) !important;
-                -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+                border: none !important;
+                background: transparent !important;
+                box-shadow: none !important;
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+                padding: 0 !important;
+                margin: 26px 0 10px 0 !important;
+                display: block !important;
+                width: 100% !important;
                 max-width: 100% !important;
                 box-sizing: border-box !important;
             }
@@ -4133,62 +4510,100 @@
             .sfx-day-header-wrap {
                 display: flex;
                 align-items: center;
-                flex-wrap: wrap;
-                column-gap: 12px;
-                row-gap: 6px;
+                gap: 12px;
+                width: 100%;
                 font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
             }
 
-            .sfx-day-header-main {
-                display: flex;
+            .sfx-day-pill {
+                display: inline-flex;
                 align-items: center;
-                gap: 8px;
+                gap: 7px;
+                flex: 0 0 auto;
+                padding: 5px 12px;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.08);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+                backdrop-filter: blur(18px) saturate(160%);
+                -webkit-backdrop-filter: blur(18px) saturate(160%);
             }
 
             .sfx-day-icon {
-                width: 16px;
-                height: 16px;
-                fill: #30d158; /* iOS Green */
+                width: 14px;
+                height: 14px;
+                fill: none;
+                stroke: #30d158;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
                 flex-shrink: 0;
             }
 
             .sfx-day-title {
-                font-size: 13px;
-                font-weight: 700;
-                color: #ffffff;
-                letter-spacing: 0.5px;
-                text-transform: uppercase;
+                font-size: 12.5px;
+                font-weight: 650;
+                color: #f5f5f7;
+                letter-spacing: 0.01em;
+                text-transform: none;
+            }
+
+            .sfx-day-rule {
+                flex: 1 1 auto;
+                height: 1px;
+                min-width: 18px;
+                background: linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
             }
 
             .sfx-day-note {
+                flex: 0 1 auto;
                 font-size: 12px;
                 font-weight: 500;
-                color: rgba(255, 255, 255, 0.5);
-                letter-spacing: 0.1px;
+                color: rgba(255, 255, 255, 0.52);
+                letter-spacing: 0.005em;
             }
 
-            /* --- Completed Dramas Filter Chips --- */
+            html:not(.dark-mode) .sfx-day-pill {
+                background: rgba(0, 0, 0, 0.045);
+                border-color: rgba(0, 0, 0, 0.1);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+            }
+            html:not(.dark-mode) .sfx-day-icon {
+                stroke: #16a34a;
+            }
+            html:not(.dark-mode) .sfx-day-title {
+                color: #1c1c1e;
+            }
+            html:not(.dark-mode) .sfx-day-rule {
+                background: linear-gradient(90deg, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.02));
+            }
+            html:not(.dark-mode) .sfx-day-note {
+                color: rgba(0, 0, 0, 0.52);
+            }
+
+            /* --- Completed Dramas macOS Segmented Control --- */
             .sfx-filter-container {
                 display: inline-flex !important;
                 flex-wrap: wrap !important;
-                gap: 6px !important;
-                margin: 18px 0 24px 0 !important;
-                padding: 5px 6px !important;
-                background: rgba(255, 255, 255, 0.03) !important;
-                border: 1px solid rgba(255, 255, 255, 0.08) !important;
-                border-radius: 18px !important;
-                backdrop-filter: blur(20px) saturate(180%) !important;
-                -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
-                box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+                align-items: center !important;
+                gap: 2px !important;
+                margin: 10px 0 22px 0 !important;
+                padding: 3px !important;
+                background: rgba(118, 118, 128, 0.22) !important;
+                border: 1px solid rgba(255, 255, 255, 0.09) !important;
+                border-radius: 11px !important;
+                backdrop-filter: blur(22px) saturate(160%) !important;
+                -webkit-backdrop-filter: blur(22px) saturate(160%) !important;
+                box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18) !important;
             }
             .sfx-filter-chip {
                 background: transparent !important;
                 border: 1px solid transparent !important;
-                color: rgba(255, 255, 255, 0.65) !important;
-                padding: 6px 14px !important;
-                border-radius: 13px !important;
-                font-size: 12px !important;
-                font-weight: 600 !important;
+                color: rgba(255, 255, 255, 0.72) !important;
+                padding: 5px 11px !important;
+                border-radius: 8px !important;
+                font-size: 12.5px !important;
+                font-weight: 550 !important;
                 font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif !important;
                 cursor: pointer !important;
                 user-select: none !important;
@@ -4196,45 +4611,73 @@
                 align-items: center !important;
                 justify-content: center !important;
                 gap: 6px !important;
-                transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
+                transition: background-color 0.2s cubic-bezier(0.25, 0.8, 0.25, 1), color 0.18s ease, box-shadow 0.2s ease, transform 0.12s ease !important;
                 outline: none !important;
-                line-height: 1 !important;
+                line-height: 1.2 !important;
                 box-shadow: none !important;
+                font-variant-numeric: tabular-nums !important;
             }
             .sfx-filter-chip:hover {
                 color: #ffffff !important;
-                background: rgba(255, 255, 255, 0.06) !important;
+                background: rgba(255, 255, 255, 0.07) !important;
             }
             .sfx-filter-chip:active {
-                transform: scale(0.96) !important;
+                transform: scale(0.97) !important;
             }
             .sfx-filter-chip.sfx-active {
-                background: rgba(48, 209, 88, 0.14) !important;
-                border-color: rgba(48, 209, 88, 0.25) !important;
-                color: #30d158 !important;
-                box-shadow: 0 4px 12px rgba(48, 209, 88, 0.12) !important;
+                background: rgba(255, 255, 255, 0.16) !important;
+                border-color: rgba(255, 255, 255, 0.14) !important;
+                color: #ffffff !important;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
             }
             .sfx-filter-chip.sfx-active:hover {
-                background: rgba(48, 209, 88, 0.18) !important;
-                border-color: rgba(48, 209, 88, 0.35) !important;
+                background: rgba(255, 255, 255, 0.2) !important;
+                border-color: rgba(255, 255, 255, 0.2) !important;
             }
             .sfx-filter-chip-count {
-                font-size: 10px !important;
+                font-size: 11px !important;
                 font-weight: 600 !important;
-                padding: 2px 6px !important;
-                border-radius: 9px !important;
-                background: rgba(255, 255, 255, 0.06) !important;
-                color: rgba(255, 255, 255, 0.45) !important;
-                transition: all 0.2s ease !important;
-                line-height: 1 !important;
+                padding: 1px 6px !important;
+                border-radius: 999px !important;
+                background: rgba(255, 255, 255, 0.08) !important;
+                color: rgba(255, 255, 255, 0.5) !important;
+                transition: background-color 0.18s ease, color 0.18s ease !important;
+                line-height: 1.25 !important;
+                font-variant-numeric: tabular-nums !important;
             }
             .sfx-filter-chip:hover .sfx-filter-chip-count {
-                background: rgba(255, 255, 255, 0.12) !important;
-                color: rgba(255, 255, 255, 0.75) !important;
+                background: rgba(255, 255, 255, 0.13) !important;
+                color: rgba(255, 255, 255, 0.8) !important;
             }
             .sfx-filter-chip.sfx-active .sfx-filter-chip-count {
-                background: rgba(48, 209, 88, 0.18) !important;
-                color: #30d158 !important;
+                background: rgba(255, 255, 255, 0.18) !important;
+                color: #ffffff !important;
+            }
+            html:not(.dark-mode) .sfx-filter-container {
+                background: rgba(118, 118, 128, 0.12) !important;
+                border-color: rgba(0, 0, 0, 0.07) !important;
+                box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06) !important;
+            }
+            html:not(.dark-mode) .sfx-filter-chip {
+                color: rgba(0, 0, 0, 0.65) !important;
+            }
+            html:not(.dark-mode) .sfx-filter-chip:hover {
+                color: #1c1c1e !important;
+                background: rgba(0, 0, 0, 0.04) !important;
+            }
+            html:not(.dark-mode) .sfx-filter-chip.sfx-active {
+                background: #ffffff !important;
+                border-color: rgba(0, 0, 0, 0.06) !important;
+                color: #111827 !important;
+                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 0 1px rgba(0, 0, 0, 0.08) !important;
+            }
+            html:not(.dark-mode) .sfx-filter-chip-count {
+                background: rgba(0, 0, 0, 0.06) !important;
+                color: rgba(0, 0, 0, 0.5) !important;
+            }
+            html:not(.dark-mode) .sfx-filter-chip.sfx-active .sfx-filter-chip-count {
+                background: rgba(0, 0, 0, 0.08) !important;
+                color: #111827 !important;
             }
             @media (max-width: 768px) {
                 .sfx-filter-container {
@@ -4292,36 +4735,318 @@
                 from { opacity: 0; transform: translateY(4px); }
                 to { opacity: 1; transform: translateY(0); }
             }
+
+            /* --- Old Completed Dramas View Compact Capsule Bar --- */
+            .sfx-old-view-bar {
+                display: flex !important;
+                flex-wrap: wrap !important;
+                align-items: center !important;
+                gap: 8px 12px !important;
+                width: fit-content !important;
+                max-width: 100% !important;
+                margin: 12px 0 10px 0 !important;
+                padding: 5px 7px 5px 12px !important;
+                background: rgba(255, 255, 255, 0.055) !important;
+                border: 1px solid rgba(255, 255, 255, 0.11) !important;
+                border-radius: 999px !important;
+                backdrop-filter: blur(22px) saturate(180%) !important;
+                -webkit-backdrop-filter: blur(22px) saturate(180%) !important;
+                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif !important;
+                box-sizing: border-box !important;
+            }
+            .sfx-old-view-dot {
+                width: 7px !important;
+                height: 7px !important;
+                border-radius: 50% !important;
+                background: #30d158 !important;
+                box-shadow: 0 0 8px rgba(48, 209, 88, 0.55) !important;
+                flex-shrink: 0 !important;
+            }
+            .sfx-old-view-btn {
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                gap: 7px !important;
+                min-height: 30px !important;
+                padding: 5px 13px !important;
+                border-radius: 999px !important;
+                border: 1px solid rgba(48, 209, 88, 0.36) !important;
+                background: rgba(48, 209, 88, 0.16) !important;
+                color: #30d158 !important;
+                font-size: 12.5px !important;
+                font-weight: 600 !important;
+                line-height: 1.2 !important;
+                cursor: pointer !important;
+                transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.14s ease !important;
+                outline: none !important;
+            }
+            .sfx-old-view-btn:hover:not(:disabled) {
+                background: rgba(48, 209, 88, 0.24) !important;
+                border-color: rgba(48, 209, 88, 0.52) !important;
+            }
+            .sfx-old-view-btn:active:not(:disabled) {
+                transform: scale(0.97) !important;
+            }
+            .sfx-old-view-btn:disabled {
+                opacity: 0.78 !important;
+                cursor: wait !important;
+            }
+            .sfx-old-view-btn svg {
+                width: 14px !important;
+                height: 14px !important;
+                flex-shrink: 0 !important;
+            }
+            .sfx-old-view-secondary-btn {
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                gap: 6px !important;
+                min-height: 28px !important;
+                padding: 4px 12px !important;
+                border-radius: 999px !important;
+                border: 1px solid rgba(255, 255, 255, 0.14) !important;
+                background: rgba(255, 255, 255, 0.08) !important;
+                color: rgba(255, 255, 255, 0.9) !important;
+                font-size: 12px !important;
+                font-weight: 550 !important;
+                cursor: pointer !important;
+                transition: background-color 0.16s ease, border-color 0.16s ease !important;
+            }
+            .sfx-old-view-secondary-btn:hover {
+                background: rgba(255, 255, 255, 0.16) !important;
+                border-color: rgba(255, 255, 255, 0.24) !important;
+                color: #ffffff !important;
+            }
+            .sfx-old-view-meta {
+                font-size: 12.5px !important;
+                font-weight: 500 !important;
+                color: rgba(255, 255, 255, 0.72) !important;
+                line-height: 1.3 !important;
+                font-variant-numeric: tabular-nums !important;
+            }
+            .sfx-old-view-error {
+                width: 100% !important;
+                font-size: 12px !important;
+                color: #ff6961 !important;
+                line-height: 1.4 !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-bar {
+                background: rgba(0, 0, 0, 0.035) !important;
+                border-color: rgba(0, 0, 0, 0.09) !important;
+                box-shadow: 0 3px 12px rgba(0, 0, 0, 0.06) !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-dot {
+                background: #16a34a !important;
+                box-shadow: 0 0 6px rgba(22, 163, 74, 0.4) !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-btn {
+                background: rgba(22, 163, 74, 0.12) !important;
+                border-color: rgba(22, 163, 74, 0.35) !important;
+                color: #15803d !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-btn:hover:not(:disabled) {
+                background: rgba(22, 163, 74, 0.2) !important;
+                border-color: rgba(22, 163, 74, 0.5) !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-secondary-btn {
+                background: rgba(0, 0, 0, 0.05) !important;
+                border-color: rgba(0, 0, 0, 0.13) !important;
+                color: #1f2937 !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-secondary-btn:hover {
+                background: rgba(0, 0, 0, 0.1) !important;
+                color: #111827 !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-meta {
+                color: rgba(0, 0, 0, 0.65) !important;
+            }
+            html:not(.dark-mode) .sfx-old-view-error {
+                color: #dc2626 !important;
+            }
+            @media (max-width: 600px) {
+                .sfx-old-view-bar {
+                    display: flex !important;
+                    width: 100% !important;
+                    padding: 8px 12px !important;
+                    border-radius: 14px !important;
+                }
+                .sfx-old-view-btn {
+                    width: 100% !important;
+                    min-height: 38px !important;
+                }
+            }
         `;
-    }
 
     // Styles for buzzheavier.com pages
-    if (window.location.hostname.includes('buzzheavier.com')) {
-        css += `
+    const buzzheavierCss = `
             /* --- BuzzHeavier Site Adjustments --- */
-            table,
-            thead,
-            tbody,
-            tr,
-            th,
-            td {
-                border-color: #000000 !important;
-                background: transparent !important;
+            @media (prefers-color-scheme: dark) {
+                table,
+                thead,
+                tbody,
+                tr,
+                th,
+                td {
+                    border-color: #000000 !important;
+                    background: transparent !important;
+                }
+                .divide-y > * {
+                    border-color: #000000 !important;
+                    background: transparent !important;
+                }
+                /* Style file name, size, views, downloads and dateModified columns in the file list */
+                table tbody tr td a,
+                table tbody tr td:nth-child(2),
+                table tbody tr td:nth-child(3),
+                table tbody tr td:nth-child(4),
+                table tbody tr td:nth-child(5) {
+                    color: #b0b0b0 !important;
+                }
             }
-            .divide-y > * {
-                border-color: #000000 !important;
-                background: transparent !important;
+            .sfx-bh-table-wrap {
+                width: 100%;
+                overflow-x: auto;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 0 0 12px 12px;
+                background: rgba(255, 255, 255, 0.02);
+                box-sizing: border-box;
             }
-            /* Style file name, size, views, downloads and dateModified columns in the file list */
-            table tbody tr td a,
-            table tbody tr td:nth-child(2),
-            table tbody tr td:nth-child(3),
-            table tbody tr td:nth-child(4),
-            table tbody tr td:nth-child(5) {
-                color: #b0b0b0 !important;
+            .sfx-bh-table-wrap table {
+                margin: 0 !important;
+                width: 100%;
+            }
+            .sfx-bh-row-capsule {
+                background: rgba(255, 255, 255, 0.07) !important;
+                border: 1px solid rgba(255, 255, 255, 0.12) !important;
+                border-radius: 999px !important;
+                padding: 1px 3px !important;
+                backdrop-filter: blur(12px) !important;
+                -webkit-backdrop-filter: blur(12px) !important;
+            }
+            @media (prefers-color-scheme: light) {
+                .sfx-quality-header {
+                    background: rgba(245, 245, 247, 0.9) !important;
+                    border-color: rgba(0, 0, 0, 0.1) !important;
+                    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+                }
+                .sfx-quality-header.sfx-bh-toolbar {
+                    border-bottom-color: rgba(0, 0, 0, 0.1) !important;
+                }
+                .sfx-bh-table-wrap {
+                    border-color: rgba(0, 0, 0, 0.1);
+                    background: rgba(255, 255, 255, 0.85);
+                }
+                .sfx-quality-badge {
+                    color: #374151 !important;
+                    background: rgba(0, 0, 0, 0.06) !important;
+                    border-color: rgba(0, 0, 0, 0.12) !important;
+                }
+                .sfx-quality-badge[data-quality="2160"] {
+                    color: #92400e !important;
+                    background: rgba(245, 158, 11, 0.16) !important;
+                    border-color: rgba(217, 119, 6, 0.34) !important;
+                }
+                .sfx-quality-badge[data-quality="1080"] {
+                    color: #0369a1 !important;
+                    background: rgba(14, 165, 233, 0.14) !important;
+                    border-color: rgba(2, 132, 199, 0.3) !important;
+                }
+                .sfx-quality-badge[data-quality="720"] {
+                    color: #047857 !important;
+                    background: rgba(16, 185, 129, 0.14) !important;
+                    border-color: rgba(5, 150, 105, 0.3) !important;
+                }
+                .sfx-quality-badge[data-quality="540"],
+                .sfx-quality-badge[data-quality="480"],
+                .sfx-quality-badge[data-quality="360"] {
+                    color: #475569 !important;
+                    background: rgba(100, 116, 139, 0.12) !important;
+                    border-color: rgba(100, 116, 139, 0.28) !important;
+                }
+                .sfx-quality-meta {
+                    color: #1f2328 !important;
+                }
+                .sfx-quality-size {
+                    color: #57606a !important;
+                }
+                .sfx-quality-dot {
+                    background: rgba(0, 0, 0, 0.25) !important;
+                }
+                .sfx-bh-copy-all-btn,
+                .sfx-bh-select-custom-btn,
+                .sfx-bh-copy-dropdown-trigger {
+                    background: rgba(255, 255, 255, 0.9) !important;
+                    border-color: rgba(0, 0, 0, 0.14) !important;
+                    color: #1f2328 !important;
+                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+                }
+                .sfx-bh-copy-all-btn:hover,
+                .sfx-bh-select-custom-btn:hover,
+                .sfx-bh-copy-dropdown-trigger:hover {
+                    background: #ffffff !important;
+                    border-color: rgba(0, 0, 0, 0.22) !important;
+                }
+                .sfx-copy-dropdown-menu {
+                    background: rgba(255, 255, 255, 0.98) !important;
+                    border-color: rgba(0, 0, 0, 0.12) !important;
+                    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14) !important;
+                }
+                .sfx-dropdown-item {
+                    color: #1f2328 !important;
+                }
+                .sfx-dropdown-item:hover {
+                    background: rgba(0, 0, 0, 0.06) !important;
+                }
+                .sfx-dropdown-divider {
+                    background: rgba(0, 0, 0, 0.08) !important;
+                }
+                .sfx-bh-row-capsule {
+                    background: rgba(0, 0, 0, 0.05) !important;
+                    border-color: rgba(0, 0, 0, 0.12) !important;
+                }
+                .sfx-bh-row-btn {
+                    color: #1f2328 !important;
+                }
+                .sfx-bh-row-btn:hover {
+                    background: rgba(0, 0, 0, 0.1) !important;
+                    color: #000000 !important;
+                }
+                .sfx-bh-row-divider {
+                    background: rgba(0, 0, 0, 0.15) !important;
+                }
+                .sfx-bh-single-card {
+                    background: rgba(255, 255, 255, 0.95) !important;
+                    border-color: rgba(0, 0, 0, 0.12) !important;
+                    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08) !important;
+                    color: #1f2328 !important;
+                }
+                .sfx-bh-file-size {
+                    background: rgba(0, 0, 0, 0.06) !important;
+                    color: #1f2328 !important;
+                }
+                .sfx-bh-servers-container {
+                    background: rgba(0, 0, 0, 0.03) !important;
+                    border-color: rgba(0, 0, 0, 0.08) !important;
+                }
+                .sfx-bh-server-name {
+                    color: #1f2328 !important;
+                }
+                .sfx-bh-action-btn.sfx-copy {
+                    background: rgba(0, 0, 0, 0.06) !important;
+                    border-color: rgba(0, 0, 0, 0.14) !important;
+                    color: #1f2328 !important;
+                }
+                .sfx-bh-preview-btn {
+                    border-color: rgba(0, 0, 0, 0.2) !important;
+                    color: #57606a !important;
+                }
+                .sfx-bh-preview-btn:hover {
+                    border-color: rgba(0, 0, 0, 0.4) !important;
+                    color: #1f2328 !important;
+                }
             }
         `;
-    }
 
     // Styles for pst.moe, p.darklab.sh & 0g.gg paste pages
     const isPasteDomain = window.location.hostname.includes('pst.moe') ||
@@ -4330,8 +5055,7 @@
                           window.location.href.includes('darklab.sh') ||
                           window.location.href.includes('0g.gg') ||
                           document.querySelector('#prettyprint, #prettymessage, #cleartext') !== null;
-    if (isPasteDomain) {
-        css += `
+    const pasteCss = `
             /* --- pst.moe & PrivateBin Enhancements --- */
             .sfx-pst-container {
                 width: 100%;
@@ -4699,10 +5423,9 @@
                 color: #a3e635 !important;
             }
         `;
-    }
 
     // Floating notifications (global, works on rentry and pst.moe)
-    css += `
+    baseCss += `
         /* --- Floating Notification --- */
         .sfx-notification {
             position: fixed;
@@ -4741,159 +5464,527 @@
             border-color: rgba(30, 144, 255, 0.3);
         }
 
-        /* Complete media viewer in one floating, scrollable surface. */
+        /* Complete media viewer — Apple TV / Apple Music & macOS Liquid Glass with dynamic artwork palette. */
         #sfx-tmdb-modal-backdrop {
-            --sfx-view-surface: #2b3340;
+            --sfx-view-surface: #141417;
+            --sfx-surface-rgb: 20, 20, 23;
+            --sfx-surface-elevated: #1d1d21;
+            --sfx-surface-dialog: #202025;
+            --sfx-glow-a: rgba(255, 255, 255, 0.06);
+            --sfx-glow-b: rgba(255, 255, 255, 0.03);
+            --sfx-accent-rgb: 255, 255, 255;
             color-scheme: dark;
             inset: 0;
             margin: auto;
-            width: min(1000px, calc(100vw - 40px));
-            height: min(960px, calc(100dvh - 40px));
+            width: min(1020px, calc(100vw - 40px));
+            height: min(940px, calc(100dvh - 40px));
             max-width: none;
             max-height: none;
-            border: 1px solid #ffffff29;
-            border-radius: 32px;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 28px;
             background: var(--sfx-view-surface);
-            box-shadow: 0 36px 120px #0009;
+            box-shadow: 0 38px 120px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.14);
             overscroll-behavior: contain;
+            transition: background-color 0.5s ease;
             container: sfx-view / inline-size;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
         }
         #sfx-tmdb-modal-backdrop[open] { display: block; }
         #sfx-tmdb-modal-backdrop::backdrop {
-            background: #10192355;
+            background: rgba(0, 0, 0, 0.34);
             backdrop-filter: none;
             -webkit-backdrop-filter: none;
             overflow: hidden;
             overscroll-behavior: contain;
         }
         #sfx-tmdb-modal-backdrop #sfx-tmdb-modal-card {
+            position: relative;
+            min-height: 100%;
+            background: var(--sfx-view-surface);
             background-image: none;
             isolation: isolate;
+            transition: background-color 0.5s ease;
         }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg {
-            inset: 0; width: 100%; height: 260px;
-            filter: none; transform: none;
+            position: absolute;
+            inset: 0 0 auto 0;
+            width: 100%;
+            height: 440px;
+            background-size: cover;
+            background-position: center 22%;
+            background-repeat: no-repeat;
+            filter: none;
+            transform: scale(1.02);
+            opacity: 0;
+            transition: opacity 0.55s ease, transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+            pointer-events: none;
+            z-index: 1;
         }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg.sfx-active { opacity: .16; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg.sfx-active {
+            opacity: 0.92;
+            transform: scale(1);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg.sfx-poster-fallback-bg {
+            filter: blur(44px) saturate(160%) brightness(0.78);
+            transform: scale(1.18);
+            opacity: 0.78;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-mesh {
+            position: absolute;
+            inset: 0 0 auto 0;
+            width: 100%;
+            height: 620px;
+            pointer-events: none;
+            z-index: 0;
+            background:
+                radial-gradient(ellipse 75% 58% at 18% 20%, var(--sfx-glow-a), transparent 70%),
+                radial-gradient(ellipse 68% 55% at 86% 28%, var(--sfx-glow-b), transparent 72%);
+            transition: background 0.5s ease;
+        }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-overlay {
-            height: 320px;
-            background: linear-gradient(180deg, #2b334040, var(--sfx-view-surface) 100%);
+            position: absolute;
+            inset: 0 0 auto 0;
+            width: 100%;
+            height: 460px;
+            pointer-events: none;
+            z-index: 2;
+            background: linear-gradient(
+                180deg,
+                rgba(var(--sfx-surface-rgb), 0.14) 0%,
+                rgba(var(--sfx-surface-rgb), 0.04) 28%,
+                rgba(var(--sfx-surface-rgb), 0.34) 58%,
+                rgba(var(--sfx-surface-rgb), 0.84) 84%,
+                var(--sfx-view-surface) 100%
+            );
         }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-layer { overflow-x: clip; scrollbar-width: thin; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-layer { overflow-x: clip; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.22) transparent; }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-header {
-            position: relative; top: auto;
-            padding: max(20px, env(safe-area-inset-top)) 24px 12px;
-            min-height: 80px; gap: 12px; border: 0; background: transparent;
-            backdrop-filter: none; -webkit-backdrop-filter: none;
+            position: sticky;
+            top: 0;
+            z-index: 40;
+            display: block;
+            padding: max(12px, env(safe-area-inset-top)) 18px 8px;
+            border: 0;
+            background: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            pointer-events: none;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-header-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-height: 50px;
+            padding: 6px 8px;
+            border-radius: 999px;
+            border: 1px solid transparent;
+            background: transparent;
+            box-shadow: none;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            pointer-events: auto;
+            transition: background-color 0.26s ease, border-color 0.26s ease, box-shadow 0.26s ease, backdrop-filter 0.26s ease;
+        }
+        #sfx-tmdb-modal-backdrop.sfx-header-scrolled .sfx-tmdb-header-bar {
+            background: rgba(var(--sfx-surface-rgb), 0.72);
+            backdrop-filter: blur(36px) saturate(210%);
+            -webkit-backdrop-filter: blur(36px) saturate(210%);
+            border-color: rgba(255, 255, 255, 0.18);
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.24);
         }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-header-actions { display: contents; }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-title-group { flex: 1; min-width: 0; visibility: hidden; order: 0; }
-        #sfx-tmdb-modal-backdrop.sfx-actor-mode .sfx-tmdb-title-group { visibility: visible; }
-        #sfx-tmdb-modal-backdrop #sfx-tmdb-close { order: -2; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-title-group { flex: 1; min-width: 0; visibility: hidden; order: 0; display: flex; align-items: center; gap: 6px; padding-inline: 2px; }
+        #sfx-tmdb-modal-backdrop.sfx-header-scrolled .sfx-tmdb-title-group,
+        #sfx-tmdb-modal-backdrop.sfx-actor-mode.sfx-header-scrolled .sfx-tmdb-title-group { visibility: visible; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-title,
+        #sfx-tmdb-modal-backdrop #sfx-media-hero-title { cursor: pointer; transition: opacity 0.16s ease; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-title:hover,
+        #sfx-tmdb-modal-backdrop #sfx-media-hero-title:hover { opacity: 0.84; }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-close { order: -3; }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-back-btn { order: -2; }
         #sfx-tmdb-modal-backdrop .sfx-view-more { order: 2; flex: 0 0 auto; }
-        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close) {
-            display: grid; place-items: center; width: 44px; height: 44px; min-width: 44px;
-            padding: 0; border: 1px solid #ffffff30; border-radius: 50%;
-            background: #ffffff1a; color: #fff; cursor: pointer; list-style: none;
-            transition: background .18s ease, border-color .18s ease;
+        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close, #sfx-tmdb-back-btn) {
+            display: grid; place-items: center; width: 36px; height: 36px; min-width: 36px;
+            padding: 0; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 50%;
+            background: rgba(18, 18, 22, 0.52);
+            backdrop-filter: blur(24px) saturate(180%);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+            color: rgba(255, 255, 255, 0.94);
+            cursor: pointer; list-style: none;
+            transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.14s ease;
+        }
+        #sfx-tmdb-modal-backdrop.sfx-header-scrolled :is(.sfx-view-control, #sfx-tmdb-close, #sfx-tmdb-back-btn) {
+            background: rgba(255, 255, 255, 0.08);
+            border-color: rgba(255, 255, 255, 0.14);
+            box-shadow: none;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+        @media (pointer: coarse) {
+            #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close, #sfx-tmdb-back-btn) {
+                width: 42px; height: 42px; min-width: 42px;
+            }
+        }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-all-seasons-btn {
+            order: -1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            width: auto;
+            min-width: 0;
+            height: 36px;
+            padding: 0 14px;
+            border-radius: 999px;
+            font-size: 12.5px;
+            font-weight: 600;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-all-seasons-btn svg {
+            width: 15px;
+            height: 15px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.9;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            flex-shrink: 0;
+        }
+        #sfx-tmdb-modal-backdrop.sfx-loading #sfx-tmdb-all-seasons-btn,
+        #sfx-tmdb-modal-backdrop.sfx-actor-mode #sfx-tmdb-all-seasons-btn {
+            display: none !important;
+        }
+        @media (pointer: coarse) {
+            #sfx-tmdb-modal-backdrop #sfx-tmdb-all-seasons-btn { height: 42px; padding: 0 16px; }
+        }
+        @container sfx-view (max-width: 600px) {
+            #sfx-tmdb-modal-backdrop #sfx-tmdb-all-seasons-btn { padding: 0 10px; font-size: 12px; }
         }
         #sfx-tmdb-modal-backdrop .sfx-view-control::-webkit-details-marker { display: none; }
-        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close):hover { background: #ffffff30; border-color: #ffffff60; transform: none; }
-        #sfx-tmdb-modal-backdrop .sfx-view-control svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close, #sfx-tmdb-back-btn):hover {
+            background: rgba(255, 255, 255, 0.16);
+            border-color: rgba(255, 255, 255, 0.26);
+            transform: none;
+        }
+        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-close, #sfx-tmdb-back-btn):active {
+            transform: scale(0.94);
+        }
+        #sfx-tmdb-modal-backdrop :is(.sfx-view-control, #sfx-tmdb-back-btn) svg {
+            width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+        }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-close svg { width: 17px; height: 17px; fill: currentColor; }
+        #sfx-tmdb-modal-backdrop :is(button, summary, a, [role="button"]):focus,
         #sfx-tmdb-modal-backdrop :is(button, summary, a, [role="button"]):focus-visible,
-        .sfx-drama-title:focus-visible { outline: 3px solid #b7e2e9; outline-offset: 4px; }
+        .sfx-drama-title:focus,
+        .sfx-drama-title:focus-visible { outline: none !important; }
         #sfx-tmdb-modal-backdrop .sfx-view-menu {
-            position: fixed; inset: auto; margin: 0; width: 190px; padding: 6px; z-index: 110;
-            background: #374252; border: 1px solid #ffffff30; border-radius: 16px; box-shadow: 0 12px 32px #0003;
+            position: fixed; inset: auto; margin: 0; padding: 5px; z-index: 110;
+            box-sizing: border-box; width: min(192px, 100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto;
+            background: rgba(38, 38, 42, .89); color: #f5f5f7;
+            -webkit-backdrop-filter: blur(28px) saturate(160%);
+            backdrop-filter: blur(28px) saturate(160%);
+            border: 1px solid rgba(255,255,255,.22); border-radius: 12px;
+            box-shadow: 0 0 0 1px #0004, 0 4px 10px #0002, 0 14px 36px #0005;
         }
         #sfx-tmdb-modal-backdrop .sfx-view-menu[hidden] { display: none; }
         #sfx-tmdb-modal-backdrop .sfx-view-menu.sfx-menu-open { display: block; }
         #sfx-tmdb-modal-backdrop.sfx-actor-mode #sfx-view-downloads { display: none; }
-        #sfx-tmdb-modal-backdrop .sfx-view-menu button { display: block; width: 100%; min-height: 44px; padding: 10px 14px; text-align: left; color: #fff; background: none; border: 0; border-radius: 10px; font: inherit; cursor: pointer; }
-        #sfx-tmdb-modal-backdrop .sfx-view-menu button:hover { background: #ffffff16; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu button {
+            display: flex; align-items: center; gap: 9px; box-sizing: border-box; width: 100%;
+            min-height: 30px; padding: 5px 9px; text-align: left; color: inherit;
+            font: 400 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: none; border: 0; border-radius: 6px; cursor: pointer;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu button svg {
+            flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
+            stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu [role="separator"] { height: 1px; margin: 4px 8px; background: #ffffff29; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu button:is(:hover, :focus-visible) { background: #086ad8; color: white; }
+        #sfx-tmdb-modal-backdrop .sfx-view-menu button:active { background: #0056b5; color: white; }
+        @media (pointer: coarse) {
+            #sfx-tmdb-modal-backdrop .sfx-view-menu button { min-height: 44px; }
+        }
         #sfx-tmdb-modal-backdrop .sfx-view-toast {
-            position: absolute; top: 22px; left: 50%; transform: translateX(-50%);
-            max-width: calc(100% - 200px); padding: 8px 16px; border: 1px solid #ffffff35;
-            border-radius: 24px; background: #30323edb; color: #fff; font-size: 13px; text-align: center;
+            position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+            max-width: calc(100% - 200px); padding: 8px 16px;
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 999px;
+            background: rgba(24, 24, 28, 0.84);
+            backdrop-filter: blur(22px) saturate(180%);
+            -webkit-backdrop-filter: blur(22px) saturate(180%);
+            color: #fff; font-size: 13px; font-weight: 500; text-align: center;
             pointer-events: none;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
         }
         #sfx-tmdb-modal-backdrop .sfx-view-toast:empty { display: none; }
-        #sfx-tmdb-modal-backdrop .sfx-view-toast[data-tone="success"]::before { content: '✓'; color: #48df90; margin-right: 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-toast[data-tone="success"]::before { content: '✓'; color: #30d158; margin-right: 8px; }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-divider { display: none; }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-body { position: relative; z-index: 3; max-width: 1300px; padding: 28px 32px 36px; gap: 32px; }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-content { gap: 36px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-body { position: relative; z-index: 3; max-width: 100%; padding: 108px 36px 44px; gap: 30px; box-sizing: border-box; }
+        #sfx-tmdb-modal-backdrop.sfx-actor-mode .sfx-tmdb-scroll-body { padding-top: 40px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-content { gap: 30px; animation: sfxViewReveal 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-person-view { animation: sfxViewReveal 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-section {
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            padding-top: 24px;
+            margin-top: 0;
+        }
         #sfx-tmdb-modal-backdrop .sfx-media-hero-card { border: 0; border-radius: 0; box-shadow: none; background: none; overflow: visible; opacity: 1; transform: none; }
         #sfx-tmdb-modal-backdrop .sfx-media-hero-bg,
         #sfx-tmdb-modal-backdrop .sfx-media-hero-overlay { display: none; }
-        #sfx-tmdb-modal-backdrop .sfx-media-hero-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px 30px; padding: 0; align-items: start; }
+        #sfx-tmdb-modal-backdrop .sfx-media-hero-body { display: grid; grid-template-columns: 185px minmax(0, 1fr); gap: 18px 32px; padding: 0; align-items: end; }
         #sfx-tmdb-modal-backdrop .sfx-media-poster-wrap {
             grid-column: 1; grid-row: 1 / span 3; width: 100%; height: auto; aspect-ratio: 2 / 3;
-            border-radius: 20px; border: 1px solid #ffffff35; background: linear-gradient(135deg, #ffffff18, #06161d88);
-            box-shadow: 0 18px 36px #0004; position: relative;
+            border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.2);
+            background: linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.52));
+            box-shadow: 0 24px 52px rgba(0, 0, 0, 0.55); position: relative;
         }
-        #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback { position: absolute; inset: 0; padding: 22px; color: #e3eef0; font-size: 24px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
-        #sfx-tmdb-modal-backdrop .sfx-media-poster-img { position: relative; z-index: 1; }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: rgba(255, 255, 255, 0.34); background: transparent; pointer-events: none; opacity: 0; transition: opacity 0.2s ease; }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback svg { width: 42px; height: 42px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-wrap.sfx-img-empty .sfx-media-poster-fallback { opacity: 1; }
+        #sfx-tmdb-modal-backdrop .sfx-media-poster-img { position: relative; z-index: 1; border-radius: 15px; width: 100%; height: 100%; object-fit: cover; }
         #sfx-tmdb-modal-backdrop .sfx-media-details { display: contents; text-align: left; }
         #sfx-tmdb-modal-backdrop .sfx-media-details > * { grid-column: 2; min-width: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-media-title-row { align-self: end; justify-content: flex-start; gap: 8px 12px; margin-top: 16px; }
-        #sfx-tmdb-modal-backdrop .sfx-media-main-title { font-size: 30px; line-height: 1.14; letter-spacing: -.7px; text-wrap: balance; overflow-wrap: anywhere; }
-        #sfx-tmdb-modal-backdrop .sfx-media-release-year { font-size: 28px; color: #b4b1bc; }
-        #sfx-tmdb-modal-backdrop .sfx-media-meta-line { font-size: 15px; font-weight: 400; line-height: 1.6; color: #ccd0d5; }
-        #sfx-tmdb-modal-backdrop .sfx-media-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-        #sfx-tmdb-modal-backdrop .sfx-media-chips span { padding: 4px 11px; background: #ffffff1c; border-radius: 30px; font-size: 12px; font-weight: 600; }
-        #sfx-tmdb-modal-backdrop .sfx-media-scores-actions-row { align-self: start; flex-wrap: wrap; overflow: visible; gap: 14px 20px; padding: 4px 0 16px; }
-        #sfx-tmdb-modal-backdrop .sfx-hero-search-actions { display: none; }
-        #sfx-tmdb-modal-backdrop .sfx-user-score-circle { width: 58px; height: 58px; background: #11111666; box-shadow: none; }
-        #sfx-tmdb-modal-backdrop .sfx-user-score-svg { width: 58px; height: 58px; transform: none; }
-        #sfx-tmdb-modal-backdrop .sfx-user-score-val { font-size: 16px; }
-        #sfx-tmdb-modal-backdrop .sfx-user-score-val .sfx-score-pct { font-size: 12px; }
-        #sfx-tmdb-modal-backdrop .sfx-user-score-lbl { font-size: 12px; font-weight: 500; line-height: 1.5; }
-        #sfx-tmdb-modal-backdrop .sfx-hero-score-badge { gap: 9px; }
-        #sfx-tmdb-modal-backdrop .sfx-hero-score-val { font-size: 18px; }
-        #sfx-tmdb-modal-backdrop .sfx-rating-source { font-size: 11px; color: #c3c2cc; font-weight: 400; }
-        #sfx-tmdb-modal-backdrop .sfx-view-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-block: 6px 10px; }
-        #sfx-tmdb-modal-backdrop .sfx-view-action {
-            display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 46px;
-            padding: 10px 18px; border-radius: 40px; border: 1px solid #ffffff32;
-            background: #ffffff1c; color: #fff; font: 600 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            cursor: pointer; text-decoration: none; transition: background .18s ease, border-color .18s ease;
+        #sfx-tmdb-modal-backdrop .sfx-media-title-row { align-self: end; justify-content: flex-start; gap: 6px 12px; margin-top: 0; align-items: baseline; flex-wrap: wrap; }
+        #sfx-tmdb-modal-backdrop .sfx-media-main-title { font-size: 34px; font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; color: #ffffff; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.35); }
+        #sfx-tmdb-modal-backdrop .sfx-media-release-year { font-size: 24px; font-weight: 400; color: rgba(255, 255, 255, 0.58); letter-spacing: -0.015em; }
+        #sfx-tmdb-modal-backdrop .sfx-media-meta-line { font-size: 14.5px; font-weight: 500; line-height: 1.5; color: rgba(255, 255, 255, 0.78); }
+        #sfx-tmdb-modal-backdrop .sfx-media-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-chips span {
+            padding: 4px 11px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.92);
         }
-        #sfx-tmdb-modal-backdrop .sfx-view-action:hover { background: #ffffff32; border-color: #ffffff60; }
-        #sfx-tmdb-modal-backdrop .sfx-view-action svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-        #sfx-tmdb-modal-backdrop .sfx-view-play { order: -1; width: 58px; height: 58px; padding: 0; border: 0; background: #fff; color: #111116; box-shadow: none; }
-        #sfx-tmdb-modal-backdrop .sfx-view-play:hover { background: #e6e6ed; transform: none; box-shadow: none; }
-        #sfx-tmdb-modal-backdrop .sfx-view-play svg { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+        #sfx-tmdb-modal-backdrop .sfx-media-scores-actions-row { align-self: start; display: flex; flex-wrap: wrap; overflow: visible; gap: 10px; padding: 2px 0 4px; align-items: stretch; }
+        #sfx-tmdb-modal-backdrop .sfx-hero-search-actions { display: none; }
+        #sfx-tmdb-modal-backdrop :is(.sfx-user-score-wrap, .sfx-hero-score-badge) {
+            background: rgba(255, 255, 255, 0.07) !important;
+            border: 1px solid rgba(255, 255, 255, 0.13) !important;
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-radius: 14px;
+            padding: 7px 14px;
+            min-height: 56px;
+            box-sizing: border-box;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
+        }
+        #sfx-tmdb-modal-backdrop :is(.sfx-user-score-wrap, .sfx-hero-score-badge):hover {
+            background: rgba(255, 255, 255, 0.13) !important;
+            border-color: rgba(255, 255, 255, 0.24) !important;
+            transform: translateY(-1px);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-circle { width: 42px; height: 42px; background: rgba(0, 0, 0, 0.35); box-shadow: none; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-svg { width: 42px; height: 42px; transform: none; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-val { font-size: 13px; font-weight: 700; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-val .sfx-score-pct { font-size: 9px; }
+        #sfx-tmdb-modal-backdrop .sfx-user-score-lbl { font-size: 11px; font-weight: 500; line-height: 1.3; color: rgba(255, 255, 255, 0.78); }
+        #sfx-tmdb-modal-backdrop .sfx-hero-score-val { font-size: 16px; font-weight: 700; color: #fff; }
+        #sfx-tmdb-modal-backdrop .sfx-rating-source { font-size: 10.5px; color: rgba(255, 255, 255, 0.65); font-weight: 500; }
+        #sfx-tmdb-modal-backdrop .sfx-view-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-block: 10px 6px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-action {
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+            height: 44px; min-height: 44px; padding: 0 18px; border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(20px) saturate(160%);
+            -webkit-backdrop-filter: blur(20px) saturate(160%);
+            color: #ffffff;
+            font: 600 13.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            cursor: pointer; text-decoration: none;
+            transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.14s ease;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-action:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.3); }
+        #sfx-tmdb-modal-backdrop .sfx-view-action:active { transform: scale(0.97); }
+        #sfx-tmdb-modal-backdrop .sfx-view-action svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-tmdb-modal-backdrop .sfx-view-play {
+            order: -1;
+            width: auto;
+            height: 44px;
+            padding: 0 22px;
+            border: 0;
+            border-radius: 999px;
+            background: #ffffff;
+            color: #0e0e11;
+            font-weight: 650;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-play:hover { background: rgba(255, 255, 255, 0.88); transform: translateY(-1px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38); }
+        #sfx-tmdb-modal-backdrop .sfx-view-play:active { transform: scale(0.97); }
+        #sfx-tmdb-modal-backdrop .sfx-view-play svg { width: 17px; height: 17px; fill: currentColor; stroke: none; }
+        #sfx-tmdb-modal-backdrop .sfx-view-play span { display: inline; font-size: 13.5px; letter-spacing: -0.01em; }
         #sfx-tmdb-modal-backdrop .sfx-view-action:disabled { opacity: .45; cursor: wait; }
         #sfx-tmdb-modal-backdrop .sfx-view-action[aria-disabled="true"] { opacity: .5; }
         #sfx-tmdb-modal-backdrop :is(.sfx-tmdb-trailer-modal-backdrop, .sfx-tmdb-bio-modal-backdrop, .sfx-tmdb-episode-modal-backdrop, .sfx-tmdb-image-modal-backdrop) { width: 100%; height: 100%; }
         #sfx-tmdb-modal-backdrop :is(.sfx-tmdb-trailer-modal-card, .sfx-tmdb-bio-modal-card, .sfx-tmdb-episode-modal-card) { max-width: calc(100% - 32px); max-height: calc(100% - 32px); }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-image-modal-card { max-width: calc(100% - 48px); max-height: calc(100% - 48px); }
+        #sfx-tmdb-modal-backdrop .sfx-media-tagline {
+            grid-column: 1 / -1;
+            font-style: italic;
+            font-size: 14.5px;
+            color: rgba(var(--sfx-accent-rgb), 0.88);
+            margin-top: 2px;
+        }
         #sfx-tmdb-modal-backdrop .sfx-media-overview-wrap,
         #sfx-tmdb-modal-backdrop .sfx-media-crew { grid-column: 1 / -1; }
-        #sfx-tmdb-modal-backdrop .sfx-media-overview-wrap { gap: 12px; }
-        #sfx-tmdb-modal-backdrop .sfx-media-overview-heading { font-size: 22px; letter-spacing: -.3px; }
-        #sfx-tmdb-modal-backdrop .sfx-media-overview-text { font-size: 15px; line-height: 1.7; color: #c4c3cb; text-wrap: pretty; }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-wrap { gap: 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-heading { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #fff; margin: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-media-overview-text { font-size: 15px; line-height: 1.65; color: rgba(255, 255, 255, 0.8); text-wrap: pretty; max-width: 78ch; margin: 0; }
         #sfx-tmdb-modal-backdrop :is(.sfx-media-more-btn, .sfx-bio-more-btn) {
             appearance: none; background: transparent !important; border: 0 !important;
             box-shadow: none !important; border-radius: 0; padding: 0 0 0 4px;
-            text-transform: none; color: #fff; font: inherit; font-weight: 600; letter-spacing: 0;
+            text-transform: none; color: rgb(var(--sfx-accent-rgb)); font: inherit; font-weight: 600; letter-spacing: 0; cursor: pointer;
         }
         #sfx-tmdb-modal-backdrop :is(.sfx-media-more-btn, .sfx-bio-more-btn):focus-visible { outline: none; text-decoration: underline; text-underline-offset: 3px; }
         #sfx-tmdb-modal-backdrop .sfx-overview-full { display: none; }
-        #sfx-tmdb-modal-backdrop .sfx-media-crew { margin-top: 0; padding-top: 0; border: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-section-title { font-size: 23px; font-weight: 650; letter-spacing: -.4px; text-transform: none; color: #fff; opacity: 1; }
-        #sfx-tmdb-modal-backdrop .sfx-crew-member { flex-direction: row; align-items: baseline; gap: 9px; }
-        #sfx-tmdb-modal-backdrop .sfx-crew-name { font-size: 14px; }
-        #sfx-tmdb-modal-backdrop .sfx-crew-job { font-size: 14px; color: #aaa7b2; }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-item { min-width: 92px; max-width: 92px; }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-photo { width: 88px; height: 88px; border-radius: 22px; border-width: 1px; box-shadow: none; background-image: linear-gradient(145deg, #ffffff10, #0008); }
-        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-char { color: #a5a2ad; }
+        #sfx-tmdb-modal-backdrop .sfx-media-crew { margin-top: 4px; padding-top: 0; border: 0; gap: 18px; flex-wrap: wrap; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-section-title { font-size: 21px; font-weight: 700; letter-spacing: -0.022em; text-transform: none; color: #fff; opacity: 1; }
+        #sfx-tmdb-modal-backdrop .sfx-trailers-section-count,
+        #sfx-tmdb-modal-backdrop .sfx-season-section-count,
+        #sfx-tmdb-modal-backdrop .sfx-episodes-section-count,
+        #sfx-tmdb-modal-backdrop .sfx-rec-section-count {
+            font-size: 13px; font-weight: 500; color: rgba(255, 255, 255, 0.5); margin-left: 6px;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-crew-member { flex-direction: row; align-items: baseline; gap: 8px; }
+        #sfx-tmdb-modal-backdrop .sfx-crew-name { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.94); }
+        #sfx-tmdb-modal-backdrop .sfx-crew-job { font-size: 13.5px; color: rgba(255, 255, 255, 0.55); }
+
+        /* Trailers & Videos Shelf (Apple TV Style) */
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-trailers-scroll-container {
+            overflow-x: auto;
+            overflow-y: hidden;
+            scrollbar-width: thin;
+            padding: 4px 0 10px;
+            -webkit-overflow-scrolling: touch;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-trailers-list {
+            display: flex;
+            gap: 16px;
+            align-items: stretch;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-card {
+            flex: 0 0 264px;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            cursor: pointer;
+            outline: none;
+            transition: transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-card:hover {
+            transform: translateY(-2px);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-thumb-wrap {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            border-radius: 14px;
+            overflow: hidden;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-thumb {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+            transition: transform 0.28s ease;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-card:hover .sfx-trailer-thumb {
+            transform: scale(1.04);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-type-pill {
+            position: absolute;
+            top: 9px;
+            left: 9px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: rgba(14, 14, 18, 0.68);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            color: rgba(255, 255, 255, 0.94);
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-play-badge {
+            position: absolute;
+            inset: 50% auto auto 50%;
+            transform: translate(-50%, -50%);
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            display: grid;
+            place-items: center;
+            background: rgba(18, 18, 22, 0.62);
+            backdrop-filter: blur(18px) saturate(180%);
+            -webkit-backdrop-filter: blur(18px) saturate(180%);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            color: #ffffff;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+            transition: transform 0.2s ease, background-color 0.2s ease;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-play-badge svg {
+            width: 20px;
+            height: 20px;
+            fill: currentColor;
+            margin-left: 2px;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-card:hover .sfx-trailer-play-badge {
+            transform: translate(-50%, -50%) scale(1.08);
+            background: rgba(255, 255, 255, 0.92);
+            color: #0e0e11;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-info {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            padding: 0 2px;
+            min-width: 0;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-title {
+            font-size: 13.5px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.95);
+            line-height: 1.3;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        #sfx-tmdb-modal-backdrop .sfx-trailer-meta {
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.56);
+        }
+
+        /* Circular Apple TV+ Cast Portraits */
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-item { min-width: 96px; max-width: 96px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-photo {
+            width: 92px; height: 92px; border-radius: 50% !important;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+            background-image: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.48));
+        }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-cast-char { color: rgba(255, 255, 255, 0.56); }
+
         /* Clip the portrait at the wrapper so host-page image styles cannot square it off. */
         #sfx-tmdb-modal-backdrop .sfx-person-photo-wrap {
             position: relative; width: 140px; height: 140px; aspect-ratio: 1;
             flex: 0 0 140px; border-radius: 50%; overflow: hidden;
-            border: 1px solid #ffffff38; box-sizing: border-box;
-            background: #ffffff0d; box-shadow: 0 10px 28px #0003;
+            border: 1px solid rgba(255, 255, 255, 0.22); box-sizing: border-box;
+            background: rgba(255, 255, 255, 0.08); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
         }
         #sfx-tmdb-modal-backdrop .sfx-person-photo {
             position: absolute; inset: 0; display: block;
@@ -4903,81 +5994,110 @@
         }
         #sfx-tmdb-modal-backdrop .sfx-person-avatar-fallback {
             position: absolute; inset: 0; display: grid; place-items: center;
-            background: linear-gradient(145deg, #8cbbc333, #64618433);
-            color: #e4eaf3; font-size: 42px; font-weight: 600;
+            background: linear-gradient(145deg, var(--sfx-glow-a), rgba(0, 0, 0, 0.4));
+            color: #fff; font-size: 42px; font-weight: 600;
         }
-        #sfx-tmdb-modal-backdrop .sfx-view-details { margin: 0; border: 1px solid #ffffff14; border-radius: 22px; background: #ffffff0a; }
-        #sfx-tmdb-modal-backdrop .sfx-view-details div { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); gap: 24px; padding: 16px 22px; }
-        #sfx-tmdb-modal-backdrop .sfx-view-details div + div { border-top: 1px solid #ffffff12; }
-        #sfx-tmdb-modal-backdrop .sfx-view-details dt { color: #aaa7b2; }
-        #sfx-tmdb-modal-backdrop .sfx-view-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details {
+            margin: 0;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 18px;
+            background: rgba(255, 255, 255, 0.04);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+        }
+        #sfx-tmdb-modal-backdrop .sfx-view-details div { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: 24px; padding: 14px 20px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details div + div { border-top: 1px solid rgba(255, 255, 255, 0.08); }
+        #sfx-tmdb-modal-backdrop .sfx-view-details dt { color: rgba(255, 255, 255, 0.56); font-size: 13.5px; }
+        #sfx-tmdb-modal-backdrop .sfx-view-details dd { margin: 0; text-align: right; color: rgba(255, 255, 255, 0.94); font-size: 13.5px; overflow-wrap: anywhere; }
         #sfx-tmdb-modal-backdrop .sfx-text-dialog {
             position: fixed; inset: 0; margin: auto; padding: 0;
             box-sizing: border-box;
             width: min(640px, calc(100vw - 40px)); max-width: none;
             height: fit-content; max-height: calc(100dvh - 48px); overflow: auto;
-            border: 1px solid #ffffff30; border-radius: 24px; background: #343e4d;
-            color: #f5f7fb; box-shadow: 0 20px 64px #0004; overscroll-behavior: contain;
-            font: 400 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 24px;
+            background: var(--sfx-surface-dialog, #202025);
+            backdrop-filter: blur(32px) saturate(180%);
+            -webkit-backdrop-filter: blur(32px) saturate(180%);
+            color: #f5f5f7; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.62); overscroll-behavior: contain;
+            font: 400 15.5px/1.7 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
         }
         #sfx-tmdb-modal-backdrop .sfx-text-dialog::backdrop {
-            background: #10192366; backdrop-filter: none; -webkit-backdrop-filter: none;
+            background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
             overflow: hidden; overscroll-behavior: contain;
         }
         #sfx-tmdb-modal-backdrop .sfx-text-card { position: relative; padding: 28px; }
-        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-close { position: relative; top: auto; left: auto; width: 44px; height: 44px; margin-bottom: 18px; }
-        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-title { margin: 0 0 18px; font-size: 24px; line-height: 1.3; overflow-wrap: anywhere; }
-        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-content { max-height: none; overflow: visible; padding: 0; font-size: 16px; line-height: 1.75; color: #e0e5ee; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-close { position: relative; top: auto; left: auto; width: 40px; height: 40px; margin-bottom: 16px; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-title { margin: 0 0 14px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-text-dialog .sfx-tmdb-bio-content { max-height: none; overflow: visible; padding: 0; font-size: 15.5px; line-height: 1.72; color: rgba(255, 255, 255, 0.86); overflow-wrap: anywhere; }
         #sfx-tmdb-modal-backdrop .sfx-media-dialog {
             position: fixed; inset: 0; margin: auto; padding: 0; box-sizing: border-box;
             width: min(680px, calc(100vw - 32px)); max-width: none; height: fit-content;
             max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain;
-            border: 1px solid #ffffff30; border-radius: 24px; background: #343e4d; color: #f5f7fb;
-            box-shadow: 0 20px 64px #0004; font: 400 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 24px;
+            background: var(--sfx-surface-dialog, #202025);
+            color: #f5f5f7;
+            box-shadow: 0 28px 80px rgba(0, 0, 0, 0.62);
+            font: 400 15px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
         }
-        #sfx-tmdb-modal-backdrop .sfx-media-dialog::backdrop { background: #10192366; overflow: hidden; overscroll-behavior: contain; }
+        #sfx-tmdb-modal-backdrop .sfx-media-dialog::backdrop { background: rgba(0, 0, 0, 0.58); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); overflow: hidden; overscroll-behavior: contain; }
         #sfx-tmdb-modal-backdrop .sfx-media-close {
-            display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0;
-            border: 1px solid #ffffff40; border-radius: 50%; background: #354253ed; color: #fff; cursor: pointer;
+            display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; padding: 0;
+            border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 50%;
+            background: rgba(18, 18, 22, 0.62); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+            color: #fff; cursor: pointer;
         }
-        #sfx-tmdb-modal-backdrop .sfx-media-close svg { width: 20px; height: 20px; fill: currentColor; }
+        #sfx-tmdb-modal-backdrop .sfx-media-close svg { width: 18px; height: 18px; fill: currentColor; }
         #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-media-close { position: absolute; top: 16px; right: 16px; z-index: 2; }
         #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner { height: 240px; border-radius: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner-gradient { background: linear-gradient(0deg, #343e4d, transparent 50%); }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner-gradient { background: linear-gradient(0deg, var(--sfx-surface-dialog, #202025), transparent 55%); }
         #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-scroll { overflow: visible; padding: 20px 26px 24px; }
-        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-pill { background: #ffffff12; border: 1px solid #ffffff20; color: #d5e7f4; text-transform: none; font-size: 12px; letter-spacing: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-title { font-size: 26px; line-height: 1.25; margin-block: 14px; overflow-wrap: anywhere; }
-        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-meta-row { gap: 8px 18px; color: #ced6e3; flex-wrap: wrap; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-pill { background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.92); text-transform: none; font-size: 12px; letter-spacing: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-title { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin-block: 14px; overflow-wrap: anywhere; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-meta-row { gap: 8px 18px; color: rgba(255, 255, 255, 0.72); flex-wrap: wrap; }
         #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-desc-heading { font-size: 18px; text-transform: none; letter-spacing: 0; color: #fff; margin-block: 22px 8px; }
-        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-desc { font-size: 15px; line-height: 1.75; color: #e0e5ee; margin: 0; }
-        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-footer { padding: 18px 26px; border-top: 1px solid #ffffff18; background: none; gap: 12px; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-desc { font-size: 15px; line-height: 1.72; color: rgba(255, 255, 255, 0.85); margin: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-footer { padding: 18px 26px; border-top: 1px solid rgba(255, 255, 255, 0.1); background: none; gap: 12px; }
         #sfx-tmdb-modal-backdrop .sfx-media-dialog button:disabled { cursor: default; }
         #sfx-tmdb-modal-backdrop .sfx-image-dialog { width: min(900px, calc(100vw - 32px)); }
         #sfx-tmdb-modal-backdrop .sfx-image-toolbar { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
         #sfx-tmdb-modal-backdrop .sfx-image-toolbar h3 { margin: 0; font-size: 20px; color: #fff; }
-        #sfx-tmdb-modal-backdrop .sfx-image-counter { margin-left: auto; color: #cbd4e1; font-variant-numeric: tabular-nums; }
+        #sfx-tmdb-modal-backdrop .sfx-image-counter { margin-left: auto; color: rgba(255, 255, 255, 0.65); font-variant-numeric: tabular-nums; }
         #sfx-tmdb-modal-backdrop .sfx-image-stage { padding: 0 16px; }
-        #sfx-tmdb-modal-backdrop .sfx-image-stage img { display: block; width: 100%; height: auto; max-height: calc(100dvh - 240px); object-fit: contain; border-radius: 14px; background: #232b37; }
+        #sfx-tmdb-modal-backdrop .sfx-image-stage img { display: block; width: 100%; height: auto; max-height: calc(100dvh - 240px); object-fit: contain; border-radius: 14px; background: rgba(0, 0, 0, 0.35); }
         #sfx-tmdb-modal-backdrop .sfx-image-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px; }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-gallery-container { border: 0; background: none; overflow: visible; }
         #sfx-tmdb-modal-backdrop .sfx-tmdb-gallery { padding: 4px 0 12px; gap: 14px; }
-        #sfx-tmdb-modal-backdrop .sfx-gallery-button { display: block; flex: 0 0 min(280px, 70vw); padding: 0; border: 0; border-radius: 16px; background: transparent; cursor: zoom-in; }
-        #sfx-tmdb-modal-backdrop .sfx-gallery-button img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px; box-sizing: border-box; border: 1px solid #ffffff24; }
-        #sfx-tmdb-modal-backdrop .sfx-download-summary { margin: -4px 0 18px; color: #cbd4e1; font-size: 14px; }
-        #sfx-tmdb-modal-backdrop .sfx-download-sources { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0; }
-        .entry-text article .sfx-listing-highlight { background: #a9cced30 !important; outline: 2px solid #a9cced; outline-offset: 3px; border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-        #sfx-tmdb-modal-backdrop .sfx-download-source { display: inline-flex; align-items: center; box-sizing: border-box; gap: 8px; min-height: 40px; padding: 8px 12px; border: 1px solid #ffffff28; border-radius: 10px; background: #ffffff08; color: #edf5fb; font-size: 13px; line-height: 1.4; text-decoration: none; overflow-wrap: anywhere; }
-        #sfx-tmdb-modal-backdrop .sfx-download-source:hover { background: #ffffff18; border-color: #b8d8ed70; }
-        #sfx-tmdb-modal-backdrop .sfx-download-source svg { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+        #sfx-tmdb-modal-backdrop .sfx-gallery-button { display: block; flex: 0 0 min(280px, 70vw); padding: 0; border: 0; border-radius: 14px; background: transparent; cursor: zoom-in; }
+        #sfx-tmdb-modal-backdrop .sfx-gallery-button img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.14); }
+        #sfx-tmdb-modal-backdrop .sfx-download-summary { margin: -4px 0 16px; color: rgba(255, 255, 255, 0.66); font-size: 13.5px; }
+        #sfx-tmdb-modal-backdrop .sfx-download-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); align-items: stretch; gap: 10px; width: 100%; }
+        #sfx-tmdb-modal-backdrop .sfx-download-locate-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+        .entry-text article .sfx-listing-highlight { background: rgba(140, 190, 255, 0.22) !important; outline: 2px solid rgba(140, 190, 255, 0.78); outline-offset: 3px; border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+        #sfx-tmdb-modal-backdrop .sfx-download-source { display: inline-flex; align-items: center; box-sizing: border-box; gap: 8px; min-height: 36px; padding: 7px 14px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 999px; background: rgba(255, 255, 255, 0.06); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); color: rgba(255, 255, 255, 0.88); font-size: 12.5px; font-weight: 550; line-height: 1.3; text-decoration: none; overflow-wrap: anywhere; transition: background-color 0.16s ease, border-color 0.16s ease; }
+        #sfx-tmdb-modal-backdrop .sfx-download-source:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+        #sfx-tmdb-modal-backdrop .sfx-download-source svg { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
         @media (pointer: coarse) { #sfx-tmdb-modal-backdrop .sfx-download-source { min-height: 44px; } }
-        #sfx-tmdb-modal-backdrop .sfx-download-option { display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid #ffffff25; border-radius: 18px; background: #ffffff08; color: #fff; text-decoration: none; }
-        #sfx-tmdb-modal-backdrop .sfx-download-option:hover { border-color: #afd8e180; background: #ffffff12; }
-        #sfx-tmdb-modal-backdrop .sfx-download-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 12px; background: #a9d8e118; color: #c4e8ee; font-size: 22px; }
-        #sfx-tmdb-modal-backdrop .sfx-download-option strong { display: block; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
-        #sfx-tmdb-modal-backdrop .sfx-download-option small { display: block; color: #bdcbdc; font-size: 12px; margin-top: 4px; }
-        #sfx-tmdb-modal-backdrop .sfx-download-option .sfx-download-arrow { margin-left: auto; font-size: 20px; color: #c4e8ee; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 13px 14px; border: 1px solid rgba(255, 255, 255, 0.13); border-radius: 15px; background: rgba(255, 255, 255, 0.06); backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%); color: #fff; text-decoration: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.14s ease; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option:hover { border-color: rgba(255, 255, 255, 0.26); background: rgba(255, 255, 255, 0.12); transform: translateY(-1px); }
+        #sfx-tmdb-modal-backdrop .sfx-download-option:active { transform: scale(0.98); }
+        #sfx-tmdb-modal-backdrop .sfx-download-icon { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 10px; background: rgba(var(--sfx-accent-rgb), 0.18); border: 1px solid rgba(var(--sfx-accent-rgb), 0.3); color: rgba(255, 255, 255, 0.94); }
+        #sfx-tmdb-modal-backdrop .sfx-download-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-tmdb-modal-backdrop .sfx-download-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+        #sfx-tmdb-modal-backdrop .sfx-download-title-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option strong { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #sfx-tmdb-modal-backdrop .sfx-download-quality-pill { flex: 0 0 auto; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 650; letter-spacing: 0.01em; color: rgba(255, 255, 255, 0.92); background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.16); }
+        #sfx-tmdb-modal-backdrop .sfx-download-option small { display: block; color: rgba(255, 255, 255, 0.56); font-size: 11.5px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option .sfx-download-arrow { flex: 0 0 auto; margin-left: 4px; font-size: 15px; color: rgba(255, 255, 255, 0.55); transition: transform 0.16s ease, color 0.16s ease; }
+        #sfx-tmdb-modal-backdrop .sfx-download-option:hover .sfx-download-arrow { transform: translate(1px, -1px); color: #fff; }
         #sfx-tmdb-modal-backdrop .sfx-download-searches { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
-        #sfx-tmdb-modal-backdrop #sfx-tmdb-sinflix-msg { margin: 0; padding: 16px 18px; background: #ffffff08; border: 1px dashed #ffffff30; border-radius: 16px; color: #d4dce8; font-size: 14px; }
+        #sfx-tmdb-modal-backdrop #sfx-tmdb-sinflix-msg { margin: 0; padding: 16px 18px; background: rgba(255, 255, 255, 0.05); border: 1px dashed rgba(255, 255, 255, 0.2); border-radius: 16px; color: rgba(255, 255, 255, 0.75); font-size: 14px; }
+        #sfx-tmdb-modal-backdrop .sfx-tmdb-trailer-modal-card {
+            border-radius: 20px;
+            overflow: hidden;
+            background: var(--sfx-surface-dialog, #141417);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 32px 96px rgba(0, 0, 0, 0.75);
+        }
         @media (max-width: 600px) {
             #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-banner { height: 180px; }
             #sfx-tmdb-modal-backdrop .sfx-episode-dialog .sfx-ep-modal-scroll { padding: 18px; }
@@ -4985,30 +6105,33 @@
             #sfx-tmdb-modal-backdrop .sfx-image-footer .sfx-view-action { flex: 1 1 90px; font-size: 12px; padding: 10px; }
         }
         #sfx-tmdb-modal-backdrop :is(.sfx-tmdb-trailer-modal-backdrop, .sfx-tmdb-episode-modal-backdrop, .sfx-tmdb-image-modal-backdrop) {
-            background: #10192366; backdrop-filter: none; -webkit-backdrop-filter: none;
+            background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
         }
         @container sfx-view (max-width: 600px) {
+            #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-bg { height: 300px; }
+            #sfx-tmdb-modal-backdrop .sfx-tmdb-ambient-overlay { height: 320px; }
             #sfx-tmdb-modal-backdrop .sfx-tmdb-header { padding-inline: 16px; gap: 8px; }
-            #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-body { padding: 18px 22px 32px; }
-            #sfx-tmdb-modal-backdrop .sfx-media-hero-body { grid-template-columns: 104px minmax(0, 1fr); gap: 14px 18px; }
-            #sfx-tmdb-modal-backdrop .sfx-media-poster-wrap { grid-row: 1 / span 2; border-radius: 14px; }
-            #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback { padding: 12px; font-size: 17px; }
+            #sfx-tmdb-modal-backdrop .sfx-tmdb-scroll-body { padding: 88px 20px 32px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-hero-body { grid-template-columns: 108px minmax(0, 1fr); gap: 14px 18px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-poster-wrap { grid-row: 1 / span 2; border-radius: 12px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-poster-fallback { padding: 12px; font-size: 16px; }
             #sfx-tmdb-modal-backdrop .sfx-media-title-row { margin-top: 0; }
             #sfx-tmdb-modal-backdrop .sfx-media-main-title { font-size: 24px; }
-            #sfx-tmdb-modal-backdrop .sfx-media-release-year { font-size: 22px; }
+            #sfx-tmdb-modal-backdrop .sfx-media-release-year { font-size: 18px; }
             #sfx-tmdb-modal-backdrop .sfx-media-meta-line { font-size: 13px; }
             #sfx-tmdb-modal-backdrop .sfx-media-chips { gap: 5px; margin-top: 8px; }
             #sfx-tmdb-modal-backdrop .sfx-media-chips span { padding: 3px 8px; font-size: 11px; }
-            #sfx-tmdb-modal-backdrop .sfx-media-scores-actions-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 0; gap: 10px; align-items: center; }
-            #sfx-tmdb-modal-backdrop :is(.sfx-user-score-wrap, .sfx-hero-score-badge) { flex-direction: column; justify-content: center; gap: 6px; text-align: center; padding-inline: 0; }
-            #sfx-tmdb-modal-backdrop .sfx-user-score-lbl { font-size: 11px; line-height: 1.3; }
+            #sfx-tmdb-modal-backdrop .sfx-media-scores-actions-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 0; gap: 8px; align-items: stretch; }
+            #sfx-tmdb-modal-backdrop :is(.sfx-user-score-wrap, .sfx-hero-score-badge) { flex-direction: column; justify-content: center; gap: 5px; text-align: center; padding: 8px 6px; }
+            #sfx-tmdb-modal-backdrop .sfx-user-score-lbl { font-size: 10.5px; line-height: 1.25; }
             #sfx-tmdb-modal-backdrop .sfx-rating-source { font-size: 10px; }
-            #sfx-tmdb-modal-backdrop .sfx-hero-score-details { gap: 2px; }
+            #sfx-tmdb-modal-backdrop .sfx-hero-score-details { gap: 2px; align-items: center; }
             #sfx-tmdb-modal-backdrop .sfx-view-actions { gap: 8px; }
-            #sfx-tmdb-modal-backdrop .sfx-view-action { padding: 10px 13px; font-size: 13px; }
-            #sfx-tmdb-modal-backdrop .sfx-view-play { width: 46px; height: 46px; padding: 0; }
-            #sfx-tmdb-modal-backdrop .sfx-view-toast { top: 78px; max-width: calc(100% - 36px); width: max-content; }
-            #sfx-tmdb-modal-backdrop .sfx-view-details div { padding: 14px; gap: 12px; }
+            #sfx-tmdb-modal-backdrop .sfx-view-action { height: 42px; min-height: 42px; padding: 0 14px; font-size: 13px; }
+            #sfx-tmdb-modal-backdrop .sfx-view-play { height: 42px; padding: 0 18px; }
+            #sfx-tmdb-modal-backdrop .sfx-trailer-card { flex: 0 0 220px; }
+            #sfx-tmdb-modal-backdrop .sfx-view-toast { top: 72px; max-width: calc(100% - 36px); width: max-content; }
+            #sfx-tmdb-modal-backdrop .sfx-view-details div { padding: 12px 14px; gap: 12px; }
             #sfx-tmdb-modal-backdrop .sfx-media-crew { font-size: 13px; }
             #sfx-tmdb-modal-backdrop .sfx-person-photo-wrap { width: 88px; height: 88px; flex-basis: 88px; }
             #sfx-tmdb-modal-backdrop .sfx-person-avatar-fallback { font-size: 28px; }
@@ -5016,187 +6139,485 @@
         @media (max-width: 600px) {
             #sfx-tmdb-modal-backdrop { width: calc(100vw - 16px); height: calc(100dvh - 24px); border-radius: 24px; }
         }
-        /* --- Floating tools: chat + settings stacked above back-to-top --- */
-        #sfx-island-wrap.sfx-corner-controls {
-            top: 0; right: 0; left: auto; bottom: auto; width: 0; height: 0; padding: 0; border: 0; border-radius: 0;
-            background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
-            transform: none; overflow: visible; pointer-events: none; transition: none; will-change: auto;
-        }
-        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view { display: none !important; }
-        #sfx-fab-stack {
-            --sfx-fab-size: 42px; --sfx-fab-gap: 10px;
-            position: fixed; right: 24px; bottom: 24px; z-index: 9999;
-            display: flex; flex-direction: column; gap: var(--sfx-fab-gap);
-            transition: transform .35s cubic-bezier(.25, 1, .5, 1);
-        }
-        html.sfx-btt-visible #sfx-fab-stack { transform: translateY(calc(-1 * (var(--sfx-fab-size) + var(--sfx-fab-gap)))); }
-        #sfx-fab-stack > button {
-            position: relative; display: grid; place-items: center; box-sizing: border-box;
-            width: var(--sfx-fab-size); height: var(--sfx-fab-size); margin: 0; padding: 0;
-            border: 1px solid rgba(255, 255, 255, .1); border-radius: 50%;
-            background: rgba(15, 15, 20, .75); color: rgba(255, 255, 255, .7);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
-            backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%);
-            opacity: 1; cursor: pointer; transition: background-color .2s, color .2s, transform .2s;
-        }
-        #sfx-fab-stack > button:hover { background: rgba(15, 15, 20, .92); color: #fff; transform: scale(1.06); }
-        #sfx-fab-stack > button:active { transform: scale(.94); }
-        #sfx-fab-stack > button:focus-visible { outline: 3px solid #a9cced; outline-offset: 3px; }
-        #sfx-fab-stack svg { width: 18px; height: 18px; fill: currentColor; }
-        #sfx-fab-stack > button::after {
-            content: attr(data-label); position: absolute; right: calc(100% + 10px); top: 50%;
-            transform: translate(6px, -50%); padding: 5px 10px; border: 1px solid #ffffff1f; border-radius: 8px;
-            background: #202124; color: #f0f2f5; box-shadow: 0 6px 18px #0005;
-            font: 500 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: nowrap;
-            opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s;
-        }
-        @media (hover: hover) {
-            #sfx-fab-stack > button:is(:hover, :focus-visible)::after { opacity: 1; transform: translate(0, -50%); }
-        }
-        @media print { #sfx-fab-stack, #sfx-back-to-top { display: none !important; } }
 
+        /* --- macOS Liquid Glass Floating Utility Dock (Search | Chat | Settings) --- */
+        #sfx-island-wrap.sfx-corner-controls {
+            top: auto;
+            left: auto;
+            right: max(20px, env(safe-area-inset-right));
+            bottom: max(20px, env(safe-area-inset-bottom));
+            transform: none;
+            width: auto;
+            height: auto;
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            box-shadow: none;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            overflow: visible;
+            cursor: default;
+            transition: none;
+            will-change: auto;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 4px;
+            border-radius: 999px;
+            background: rgba(24, 24, 28, 0.74);
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-dock-sep {
+            width: 1px;
+            height: 20px;
+            margin: 0 3px;
+            background: rgba(255, 255, 255, 0.16);
+            flex-shrink: 0;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-dock-btn,
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button {
+            position: relative;
+            display: grid;
+            place-items: center;
+            width: 38px;
+            height: 38px;
+            min-width: 38px;
+            flex: 0 0 38px;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            color: rgba(255, 255, 255, 0.88);
+            background: transparent;
+            opacity: 1;
+            transform: none;
+            cursor: pointer;
+            pointer-events: auto;
+            transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+        }
+        @media (pointer: coarse) {
+            #sfx-island-wrap.sfx-corner-controls .sfx-dock-btn,
+            #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button {
+                width: 42px;
+                height: 42px;
+                min-width: 42px;
+                flex-basis: 42px;
+            }
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button:hover {
+            background: rgba(255, 255, 255, 0.14);
+            color: #ffffff;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button:active {
+            transform: scale(0.92);
+        }
+        #sfx-island-wrap.sfx-corner-controls.sfx-search-open #sfx-dock-search-btn {
+            background: rgba(255, 255, 255, 0.18);
+            color: #ffffff;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions svg.sfx-dock-stroke {
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button[data-tooltip]::after {
+            content: attr(data-tooltip);
+            position: absolute;
+            bottom: calc(100% + 10px);
+            left: 50%;
+            transform: translateX(-50%) translateY(4px);
+            padding: 5px 10px;
+            border-radius: 9px;
+            background: rgba(24, 24, 28, 0.92);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+            color: #f5f5f7;
+            font: 500 11.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            white-space: nowrap;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.16s ease, transform 0.16s ease;
+        }
+        #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button[data-tooltip]:is(:hover, :focus-visible)::after {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+        /* Expandable Inline Search Popover attached to dock */
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view {
+            position: absolute;
+            right: 0;
+            bottom: calc(100% + 10px);
+            display: flex !important;
+            align-items: center;
+            gap: 6px;
+            width: min(330px, calc(100vw - 36px));
+            height: 44px;
+            padding: 0 8px 0 14px;
+            border-radius: 999px;
+            background: rgba(24, 24, 28, 0.86);
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(8px) scale(0.96);
+            transform-origin: bottom right;
+            pointer-events: none;
+            transition: opacity 0.2s cubic-bezier(0.25, 1, 0.5, 1), transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), visibility 0.2s;
+            box-sizing: border-box;
+        }
+        #sfx-island-wrap.sfx-corner-controls.sfx-search-open #sfx-island-default-view {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0) scale(1);
+            pointer-events: auto;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-label {
+            display: none !important;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-icon {
+            display: flex;
+            align-items: center;
+            color: rgba(255, 255, 255, 0.65);
+            flex-shrink: 0;
+            margin: 0;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-icon svg {
+            width: 15px;
+            height: 15px;
+            fill: currentColor;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-input {
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            width: auto !important;
+            max-width: none !important;
+            opacity: 1 !important;
+            pointer-events: auto !important;
+            margin: 0 !important;
+            padding: 0 4px !important;
+            background: transparent !important;
+            border: 0 !important;
+            outline: none !important;
+            color: #ffffff !important;
+            font: 400 13.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif !important;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-input::placeholder {
+            color: rgba(255, 255, 255, 0.48) !important;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-count {
+            opacity: 1 !important;
+            max-width: none !important;
+            font-size: 11.5px !important;
+            color: rgba(255, 255, 255, 0.6) !important;
+            font-variant-numeric: tabular-nums;
+            margin: 0 2px !important;
+            flex-shrink: 0;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view .sfx-island-nav,
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-clear {
+            opacity: 1 !important;
+            transform: none !important;
+            pointer-events: auto !important;
+            width: 26px !important;
+            height: 26px !important;
+            flex: 0 0 26px !important;
+            border-radius: 50%;
+            color: rgba(255, 255, 255, 0.85);
+            background: transparent;
+            border: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-clear {
+            display: none;
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view .sfx-island-nav:hover:not(:disabled),
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-clear:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+        #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view .sfx-island-nav:disabled {
+            opacity: 0.32 !important;
+            cursor: default;
+        }
+        /* Light mode Liquid Glass Floating Dock */
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions {
+            background: rgba(250, 250, 252, 0.82);
+            border-color: rgba(0, 0, 0, 0.1);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls .sfx-dock-sep {
+            background: rgba(0, 0, 0, 0.12);
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button {
+            color: #1c1c1e;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button:hover {
+            background: rgba(0, 0, 0, 0.07);
+            color: #000000;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls.sfx-search-open #sfx-dock-search-btn {
+            background: rgba(0, 0, 0, 0.1);
+            color: #000000;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls .sfx-corner-actions button[data-tooltip]::after {
+            background: rgba(255, 255, 255, 0.94);
+            border-color: rgba(0, 0, 0, 0.1);
+            color: #1c1c1e;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view {
+            background: rgba(250, 250, 252, 0.9);
+            border-color: rgba(0, 0, 0, 0.12);
+            box-shadow: 0 14px 34px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-input {
+            color: #1c1c1e !important;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-input::placeholder {
+            color: rgba(0, 0, 0, 0.45) !important;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-icon,
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-count,
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view .sfx-island-nav,
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-clear {
+            color: #1c1c1e !important;
+        }
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view .sfx-island-nav:hover:not(:disabled),
+        html:not(.dark-mode) #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view #sfx-island-search-clear:hover {
+            background: rgba(0, 0, 0, 0.08);
+        }
         .sfx-project-note-trigger { display: inline-grid; place-items: center; vertical-align: middle; width: 28px; height: 28px; margin: 0 0 0 6px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #ffb545; cursor: pointer; }
         .sfx-project-note-trigger svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-        .sfx-project-note-trigger:focus-visible { outline: 2px solid #ffb545; outline-offset: 2px; }
-        .sfx-project-note { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 16px; border: 1px solid #ffb54555; border-radius: 12px; background: #30343b; color: #ffb545; box-shadow: 0 8px 28px #0004; font: 400 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; white-space: normal; overflow-wrap: anywhere; z-index: 30010; }
+        .sfx-project-note-trigger:focus, .sfx-project-note-trigger:focus-visible { outline: none !important; }
+        .sfx-project-note { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 16px; border: 1px solid #ffb54555; border-radius: 14px; background: rgba(28, 28, 32, 0.92); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); color: #ffb545; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); font: 400 14px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; white-space: normal; overflow-wrap: anywhere; z-index: 30010; }
         .sfx-project-note[data-sfx-fallback]:not(.sfx-note-open) { display: none; }
         .sfx-project-note[data-sfx-fallback].sfx-note-open { display: block; }
         @media (hover: hover) { .sfx-project-note-trigger:hover { background: #ffb54518; } }
         @media (pointer: coarse) { .sfx-project-note-trigger { width: 44px; height: 44px; } }
-
-        /* --- Settings dialog --- */
-        @keyframes sfx-settings-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
-        @keyframes sfx-settings-sheet-in { from { transform: translateY(100%); } }
-        @keyframes sfx-settings-fade { from { opacity: 0; } }
+        dialog[id^="sfx-"]:not([open]) { display: none !important; pointer-events: none !important; }
+        #sfx-back-to-top:focus, #sfx-back-to-top:focus-visible { outline: none !important; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+        #sfx-island-wrap :is(button, a):focus, #sfx-island-wrap :is(button, a):focus-visible,
+        .sfx-filter-chip:focus, .sfx-filter-chip:focus-visible,
+        .sfx-old-view-btn:focus, .sfx-old-view-btn:focus-visible,
+        .sfx-old-view-secondary-btn:focus, .sfx-old-view-secondary-btn:focus-visible,
+        .sfx-bh-copy-dropdown-trigger:focus, .sfx-bh-copy-all-btn:focus, .sfx-bh-select-custom-btn:focus, .sfx-bh-row-btn:focus { outline: none !important; }
+        @keyframes sfxSettingsPanelIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
         #sfx-settings-dialog {
-            --sfx-accent: #30d158; --sfx-bg: #1b1c20; --sfx-side: #151619; --sfx-card: #24262b;
-            --sfx-line: #ffffff10; --sfx-text: #eceef2; --sfx-muted: #979ca6;
-            position: fixed; inset: 0; margin: auto; width: min(880px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px));
-            max-width: none; max-height: none; padding: 0; border: 1px solid #ffffff1a; border-radius: 20px;
-            background: var(--sfx-bg); color: var(--sfx-text); box-shadow: 0 30px 90px #0008;
-            overflow: hidden; overscroll-behavior: contain; color-scheme: dark; user-select: text; pointer-events: auto;
-            font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            position: fixed; inset: 0; margin: auto; width: min(920px, calc(100vw - 40px)); height: min(680px, calc(100dvh - 44px));
+            max-width: none; max-height: none; padding: 0;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 20px;
+            background: rgba(30, 30, 34, 0.92);
+            backdrop-filter: blur(44px) saturate(190%);
+            -webkit-backdrop-filter: blur(44px) saturate(190%);
+            color: #f5f5f7;
+            box-shadow: 0 32px 90px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+            overflow: hidden;
+            overscroll-behavior: contain; color-scheme: dark; user-select: text;
+            font: 400 13.5px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
         }
-        #sfx-settings-dialog[open] { animation: sfx-settings-in .24s cubic-bezier(.2, .9, .3, 1); }
-        #sfx-settings-dialog::backdrop { background: rgba(5, 8, 12, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-        #sfx-settings-dialog[open]::backdrop { animation: sfx-settings-fade .24s ease; }
+        #sfx-settings-dialog::backdrop { background: rgba(0, 0, 0, 0.34); backdrop-filter: none; -webkit-backdrop-filter: none; overflow: hidden; overscroll-behavior: contain; }
         #sfx-settings-dialog *, #sfx-settings-dialog *::before { box-sizing: border-box; }
-        #sfx-settings-dialog [hidden], #sfx-settings-dialog .sfx-search-miss { display: none !important; }
-        #sfx-settings-dialog .sfx-settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: 100%; }
-        #sfx-settings-dialog .sfx-settings-sidebar { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; padding: 20px 12px; background: var(--sfx-side); border-right: 1px solid var(--sfx-line); }
-        #sfx-settings-dialog .sfx-settings-brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 4px; }
-        #sfx-settings-dialog .sfx-settings-logo { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, #30d158, #0a84ff); color: #07140b; font-weight: 750; font-size: 16px; }
-        #sfx-settings-dialog .sfx-settings-brand strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.2; }
-        #sfx-settings-dialog .sfx-settings-brand span:not(.sfx-settings-logo) { color: var(--sfx-muted); font-size: 12px; }
-        #sfx-settings-dialog .sfx-settings-search { position: relative; display: block; }
-        #sfx-settings-dialog .sfx-settings-search svg { position: absolute; left: 10px; top: 50%; width: 15px; height: 15px; transform: translateY(-50%); fill: none; stroke: var(--sfx-muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-        #sfx-settings-dialog .sfx-settings-search input { width: 100%; height: 36px; padding: 0 10px 0 32px; border: 1px solid var(--sfx-line); border-radius: 10px; background: #ffffff08; color: var(--sfx-text); font: inherit; font-size: 13px; outline: none; -webkit-appearance: none; appearance: none; }
-        #sfx-settings-dialog .sfx-settings-search input::placeholder { color: var(--sfx-muted); }
-        #sfx-settings-dialog .sfx-settings-search input:focus { border-color: var(--sfx-accent); background: #ffffff0d; }
-        #sfx-settings-dialog nav { display: flex; flex: 1; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; }
-        #sfx-settings-dialog nav button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 10px; color: #c3c7cf; background: none; text-align: left; font-family: inherit; font-size: 13.5px; font-weight: 500; line-height: 1.3; cursor: pointer; transition: background-color .15s, color .15s; }
-        #sfx-settings-dialog nav button:hover { background: #ffffff0a; color: #fff; }
-        #sfx-settings-dialog nav button[aria-current="page"] { background: #ffffff14; color: #fff; }
-        #sfx-settings-dialog nav button:last-child { margin-top: auto; }
-        #sfx-settings-dialog .sfx-settings-nav-icon { display: grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 7px; color: #fff; }
-        #sfx-settings-dialog .sfx-settings-nav-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-        #sfx-settings-dialog .sfx-settings-main { display: block; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; padding: 28px 32px 40px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #ffffff22 transparent; background: var(--sfx-bg); }
-        #sfx-settings-dialog h2 { margin: 0 0 4px; font-size: 22px; line-height: 1.3; font-weight: 650; letter-spacing: -.3px; color: var(--sfx-text); }
-        #sfx-settings-dialog .sfx-settings-intro { margin: 0 0 22px; color: var(--sfx-muted); font-size: 13.5px; line-height: 1.6; }
-        #sfx-settings-dialog h3 { margin: 22px 4px 8px; color: var(--sfx-muted); font: 600 11px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: .7px; }
-        #sfx-settings-dialog .sfx-settings-intro + h3 { margin-top: 0; }
-        #sfx-settings-dialog .sfx-settings-group { padding: 0; margin: 0; background: var(--sfx-card); border: 1px solid var(--sfx-line); border-radius: 14px; overflow: hidden; }
-        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { height: auto; min-height: 56px; padding: 12px 16px; gap: 16px; transition: background-color .15s; }
-        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row):hover { background: #ffffff05; }
-        #sfx-settings-dialog :is(.sfx-switch-label, .sfx-select-label, .sfx-input-label) { color: var(--sfx-text); font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-        #sfx-settings-dialog .sfx-setting-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-        #sfx-settings-dialog .sfx-setting-hint { color: var(--sfx-muted); font-size: 12.5px; line-height: 1.5; }
-        #sfx-settings-dialog .sfx-settings-row-divider { height: 1px; margin: 0 16px; background: var(--sfx-line); }
-        #sfx-settings-dialog .sfx-switch { width: 40px; height: 24px; flex: 0 0 40px; }
-        #sfx-settings-dialog .sfx-switch::after { content: ''; position: absolute; inset: -10px -6px; }
-        #sfx-settings-dialog .sfx-slider { background: #4a4d55; border: 0; border-radius: 24px; }
-        #sfx-settings-dialog .sfx-slider::before { width: 18px; height: 18px; left: 3px; bottom: 3px; }
-        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider { background: var(--sfx-accent); }
-        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider::before { transform: translateX(16px); }
-        #sfx-settings-dialog .sfx-switch input:focus-visible + .sfx-slider { outline: 2px solid var(--sfx-accent); outline-offset: 2px; }
+        #sfx-settings-dialog [hidden] { display: none !important; }
+        #sfx-settings-dialog .sfx-settings-layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100%; }
+        #sfx-settings-dialog .sfx-settings-sidebar { display: flex; flex-direction: column; min-width: 0; padding: 16px 12px 14px; background: rgba(20, 20, 24, 0.72); border-right: 1px solid rgba(255, 255, 255, 0.08); }
+        #sfx-settings-dialog .sfx-settings-search { position: relative; margin: 0 4px 12px; }
+        #sfx-settings-dialog .sfx-settings-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; fill: none; stroke: rgba(235, 235, 245, 0.52); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+        #sfx-settings-dialog #sfx-settings-search-input { width: 100%; height: 30px; padding: 0 10px 0 30px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(118, 118, 128, 0.24); color: #f5f5f7; font: inherit; font-size: 12.5px; outline: none; transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease; }
+        #sfx-settings-dialog #sfx-settings-search-input::placeholder { color: rgba(235, 235, 245, 0.45); }
+        #sfx-settings-dialog #sfx-settings-search-input:focus { border-color: #0a84ff; background: rgba(118, 118, 128, 0.32); box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.28); outline: none !important; }
+        #sfx-settings-dialog nav { display: flex; flex: 1; flex-direction: column; gap: 2px; overflow-y: auto; }
+        #sfx-settings-dialog nav button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 5px 9px; border: 0; border-radius: 9px; color: rgba(235, 235, 245, 0.86); background: none; text-align: left; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+        #sfx-settings-dialog nav button:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+        #sfx-settings-dialog nav button[aria-current="page"] { background: rgba(10, 132, 255, 0.24); color: #fff; font-weight: 580; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+        #sfx-settings-dialog .sfx-settings-nav-icon { display: grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 7px; color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.34); }
+        #sfx-settings-dialog .sfx-settings-nav-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+        #sfx-settings-dialog .sfx-settings-main { min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; padding: 30px 30px 34px; overflow: auto; scroll-behavior: smooth; overscroll-behavior: contain; scrollbar-width: thin; background: transparent; }
+        #sfx-settings-dialog section.sfx-panel-active { animation: sfxSettingsPanelIn 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+        #sfx-settings-dialog h2 { margin: 0 0 5px; font-size: 24px; line-height: 1.2; font-weight: 700; color: #f5f5f7; letter-spacing: -0.025em; }
+        #sfx-settings-dialog .sfx-settings-intro { margin: 0 0 20px; color: rgba(235, 235, 245, 0.58); font-size: 13px; line-height: 1.45; }
+        #sfx-settings-dialog h3 { margin: 18px 4px 7px; color: rgba(235, 235, 245, 0.55); font: 600 11.5px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; letter-spacing: 0.02em; }
+        #sfx-settings-dialog .sfx-settings-group { padding: 0; margin-bottom: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.085); border-radius: 12px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+        #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { height: auto; min-height: 50px; padding: 11px 16px; gap: 18px; }
+        #sfx-settings-dialog :is(.sfx-switch-label, .sfx-select-label, .sfx-input-label) { color: #f5f5f7; font: 500 13.5px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; }
+        #sfx-settings-dialog .sfx-setting-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        #sfx-settings-dialog .sfx-setting-hint { color: rgba(235, 235, 245, 0.54); font-size: 12px; line-height: 1.4; }
+        #sfx-settings-dialog .sfx-settings-row-divider { height: 1px; margin: 0 16px; background: rgba(255, 255, 255, 0.075); }
+        #sfx-settings-dialog .sfx-switch { width: 42px; height: 24px; flex: 0 0 42px; }
+        #sfx-settings-dialog .sfx-switch::after { content: ''; position: absolute; inset: -8px 0; }
+        #sfx-settings-dialog .sfx-slider { background: rgba(120, 120, 128, 0.36); border: 0; transition: background-color 0.2s ease; }
+        #sfx-settings-dialog .sfx-slider::before { width: 18px; height: 18px; left: 3px; bottom: 3px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
+        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider { background: #30d158; }
+        #sfx-settings-dialog .sfx-switch input:checked + .sfx-slider::before { transform: translateX(18px); }
+        #sfx-settings-dialog .sfx-switch input:focus-visible + .sfx-slider { outline: none !important; }
         #sfx-settings-dialog select {
-            width: 168px; max-width: 50%; min-width: 110px; height: 34px; flex-shrink: 0; padding: 0 30px 0 10px;
-            border: 1px solid #ffffff1a; border-radius: 9px; color: var(--sfx-text); background-color: #2f3238; font: inherit; font-size: 13px;
-            -webkit-appearance: none; appearance: none; cursor: pointer;
-            background-image: linear-gradient(45deg, transparent 50%, #aab0ba 50%), linear-gradient(135deg, #aab0ba 50%, transparent 50%);
-            background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px; background-repeat: no-repeat;
+            width: 158px; max-width: 48%; min-width: 108px; height: 30px; flex-shrink: 0;
+            padding: 0 28px 0 11px; color: #f5f5f7;
+            background: rgba(118, 118, 128, 0.24) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e5e5ea' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E") no-repeat right 8px center;
+            appearance: none; -webkit-appearance: none;
+            border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px;
+            font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            cursor: pointer; transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
-        #sfx-settings-dialog select:hover { border-color: #ffffff2e; }
-        #sfx-settings-dialog select:focus { border-color: var(--sfx-accent); }
-        #sfx-settings-dialog select option { background: var(--sfx-card); color: var(--sfx-text); }
-        #sfx-settings-dialog .sfx-settings-input-row { flex-direction: column; align-items: stretch; gap: 8px; }
-        #sfx-settings-dialog .sfx-settings-input-row input { width: 100%; height: 38px; padding: 0 12px; border: 1px solid #ffffff1a; border-radius: 10px; color: var(--sfx-text); background: #17181b; font: inherit; font-size: 13px; }
-        #sfx-settings-dialog .sfx-settings-input-row input:focus { border-color: var(--sfx-accent); background: #141517; }
-        #sfx-settings-dialog .sfx-settings-guide-card { padding: 14px 16px; background: #ffffff04; border-top: 1px solid var(--sfx-line); border-radius: 0; }
-        #sfx-settings-dialog .sfx-settings-guide-title { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--sfx-text); }
-        #sfx-settings-dialog .sfx-settings-guide-list { font-size: 12.5px; line-height: 1.7; color: #b3b8c2; }
-        #sfx-settings-dialog .sfx-settings-btn-row { padding: 4px 16px 14px; background: none; }
-        #sfx-settings-dialog .sfx-settings-save-btn { padding: 7px 14px; border-radius: 9px; font-size: 12.5px; }
-        #sfx-settings-dialog #sfx-island-settings-close { position: absolute; top: 12px; right: 12px; z-index: 2; display: grid; place-items: center; width: 36px; height: 36px; padding: 10px; border: 0; border-radius: 50%; color: var(--sfx-muted); background: transparent; opacity: 1; transform: none; cursor: pointer; }
-        #sfx-settings-dialog #sfx-island-settings-close:hover { background: #ffffff12; color: #fff; }
-        #sfx-settings-dialog #sfx-island-settings-close svg { width: 16px; height: 16px; fill: currentColor; }
-        #sfx-settings-dialog :is(button, a, input, select):focus-visible { outline: 2px solid var(--sfx-accent); outline-offset: 2px; }
-        #sfx-settings-dialog .sfx-settings-about { padding: 18px 20px; border: 1px solid var(--sfx-line); border-radius: 14px; background: var(--sfx-card); color: #c5cad3; line-height: 1.7; }
-        #sfx-settings-dialog .sfx-settings-about p { margin: 0 0 6px; }
-        #sfx-settings-dialog .sfx-settings-about a { color: var(--sfx-accent); }
-        #sfx-settings-dialog .sfx-settings-empty { margin: 56px 0; text-align: center; color: var(--sfx-muted); }
-        #sfx-settings-dialog.sfx-searching :is(.sfx-settings-intro, .sfx-settings-guide-card, .sfx-settings-btn-row, .sfx-settings-row-divider) { display: none !important; }
-        #sfx-settings-dialog.sfx-searching h2 { margin: 24px 4px 0; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .7px; color: var(--sfx-accent); }
-        #sfx-settings-dialog.sfx-searching :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row):not(.sfx-search-miss) ~ :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row):not(.sfx-search-miss) { border-top: 1px solid var(--sfx-line); }
-        #sfx-corner-status { position: fixed; right: 20px; top: max(18px, env(safe-area-inset-top)); max-width: min(340px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid #ffffff28; border-radius: 14px; color: #f0f2f5; background: #292d35; box-shadow: 0 10px 30px #0005; font: 400 13px/1.5 "Segoe UI", sans-serif; z-index: 30000; }
-        #sfx-corner-status button { margin: 8px 4px 0 0; padding: 7px 12px; border: 1px solid #ffffff28; border-radius: 8px; background: #ffffff12; color: #fff; cursor: pointer; }
+        #sfx-settings-dialog select:focus, #sfx-settings-dialog select:focus-visible { border-color: rgba(255, 255, 255, 0.22); box-shadow: none; outline: none !important; }
+        #sfx-settings-dialog .sfx-settings-input-row { flex-direction: column; align-items: stretch; gap: 7px; }
+        #sfx-settings-dialog .sfx-settings-input-row input { width: 100%; height: 34px; padding: 6px 11px; color: #fff; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; font: inherit; font-size: 13px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+        #sfx-settings-dialog .sfx-settings-input-row input:focus { border-color: #0a84ff; box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.24); outline: none !important; }
+        #sfx-settings-dialog .sfx-settings-guide-card { background: none; padding: 14px 16px; }
+        #sfx-settings-dialog .sfx-settings-guide-title { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; }
+        #sfx-settings-dialog .sfx-settings-guide-list { font-size: 12px; line-height: 1.75; color: rgba(235, 235, 245, 0.65); }
+        #sfx-settings-dialog .sfx-settings-btn-row { padding: 4px 16px 14px; }
+        #sfx-settings-dialog .sfx-settings-save-btn { border-radius: 8px; background: #0a84ff; border: 1px solid rgba(255, 255, 255, 0.18); color: #fff; font-weight: 600; }
+        #sfx-settings-dialog .sfx-settings-save-btn:hover { background: #1e8fff; }
+        #sfx-settings-dialog #sfx-island-settings-close { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 50%; color: rgba(235, 235, 245, 0.78); background: rgba(255, 255, 255, 0.08); opacity: 1; transform: none; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+        #sfx-settings-dialog #sfx-island-settings-close:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+        #sfx-settings-dialog #sfx-island-settings-close svg { width: 14px; height: 14px; fill: currentColor; }
+        #sfx-settings-dialog :is(button, a):focus, #sfx-settings-dialog :is(button, a):focus-visible { outline: none !important; }
+        @keyframes sfx-settings-sheet-in { from { transform: translateY(100%); } }
+        #sfx-settings-dialog .sfx-settings-about { padding: 18px 20px; border-radius: 14px; background: #ffffff0d; line-height: 1.7; }
+        #sfx-settings-dialog .sfx-settings-about a { color: #8ecaff; }
+        #sfx-settings-dialog .sfx-settings-empty { padding: 48px 20px; text-align: center; color: rgba(235, 235, 245, 0.55); font-size: 13.5px; }
+        #sfx-corner-status {
+            position: fixed;
+            right: max(20px, env(safe-area-inset-right));
+            bottom: calc(max(20px, env(safe-area-inset-bottom)) + 112px);
+            top: auto;
+            max-width: min(340px, calc(100vw - 40px));
+            padding: 12px 16px;
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 14px;
+            color: #f5f5f7;
+            background: rgba(24, 24, 28, 0.86);
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+            font: 400 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            z-index: 30000;
+        }
+        #sfx-corner-status button { margin: 8px 4px 0 0; padding: 7px 12px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: #fff; cursor: pointer; }
         @media (max-width: 680px) {
             #sfx-settings-dialog { width: 100%; max-width: 100%; height: min(92dvh, 820px); margin: auto 0 0; border-radius: 20px 20px 0 0; border-bottom: 0; }
             #sfx-settings-dialog[open] { animation: sfx-settings-sheet-in .3s cubic-bezier(.2, .9, .3, 1); }
             #sfx-settings-dialog .sfx-settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-            #sfx-settings-dialog .sfx-settings-sidebar { gap: 10px; padding: 16px 14px 10px; border-right: 0; border-bottom: 1px solid var(--sfx-line); }
-            #sfx-settings-dialog .sfx-settings-brand { padding: 0 44px 0 4px; }
-            #sfx-settings-dialog nav { flex: none; flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-            #sfx-settings-dialog nav button { width: auto; flex: 0 0 auto; min-height: 36px; padding: 5px 12px 5px 5px; border-radius: 999px; background: #ffffff08; font-size: 13px; }
-            #sfx-settings-dialog nav button:last-child { margin-top: 0; }
-            #sfx-settings-dialog .sfx-settings-nav-icon { width: 24px; height: 24px; flex-basis: 24px; border-radius: 50%; }
-            #sfx-settings-dialog .sfx-settings-main { padding: 20px 16px calc(28px + env(safe-area-inset-bottom)); }
-            #sfx-settings-dialog h2 { font-size: 20px; }
-            #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { padding: 12px 14px; gap: 12px; }
-            #sfx-settings-dialog select { width: 132px; min-width: 96px; }
+            #sfx-settings-dialog .sfx-settings-sidebar { padding: 14px 12px 10px; }
+            #sfx-settings-dialog nav { flex: none; flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+            #sfx-settings-dialog nav button { width: auto; flex: 0 0 auto; min-height: 44px; padding: 7px 10px; font-size: 12px; }
+            #sfx-settings-dialog .sfx-settings-nav-icon { width: 24px; height: 24px; flex-basis: 24px; border-radius: 7px; }
+            #sfx-settings-dialog .sfx-settings-main { padding: 24px 16px 28px; }
+            #sfx-settings-dialog h2 { font-size: 26px; }
+            #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { padding: 14px; gap: 12px; }
+            #sfx-settings-dialog select { width: 120px; min-width: 90px; }
         }
         @media (prefers-reduced-motion: reduce) {
-            #sfx-settings-dialog, #sfx-settings-dialog::backdrop, #sfx-fab-stack, #sfx-fab-stack > button { animation: none !important; transition: none !important; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-            #sfx-tmdb-modal-backdrop, #sfx-tmdb-modal-backdrop *, #sfx-tmdb-modal-backdrop *::before { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+            #sfx-tmdb-modal-backdrop, #sfx-tmdb-modal-backdrop *, #sfx-tmdb-modal-backdrop *::before,
+            #sfx-settings-dialog, #sfx-settings-dialog *,
+            .sfx-apple-spinner, .sfx-apple-spinner span, .sfx-img-skeleton,
+            .sfx-old-view-bar, .sfx-filter-container *, .sfx-day-header * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
         }
     `;
 
-    // Append styles instantly at document-start to prevent FOUC
-    if (typeof GM_addStyle !== 'undefined') {
-        GM_addStyle(css);
-    } else {
-        const style = document.createElement('style');
-        style.textContent = css;
-        const target = document.head || document.documentElement;
-        if (target) {
-            target.appendChild(style);
+    // Append styles safely once per CSS block (prevents touching unrelated rentry.co/text.is pages)
+    const injectedStyleBlocks = { base: false, sinflix: false, buzzheavier: false, paste: false };
+
+    function appendStyleText(styleText) {
+        if (!styleText) return;
+        if (typeof GM_addStyle !== 'undefined') {
+            GM_addStyle(styleText);
         } else {
-            const observer = new MutationObserver(() => {
-                const root = document.documentElement;
-                if (root) {
-                    root.appendChild(style);
-                    observer.disconnect();
-                }
+            const style = document.createElement('style');
+            style.textContent = styleText;
+            const target = document.head || document.documentElement;
+            if (target) {
+                target.appendChild(style);
+            } else {
+                const observer = new MutationObserver(() => {
+                    const root = document.documentElement;
+                    if (root) {
+                        root.appendChild(style);
+                        observer.disconnect();
+                    }
+                });
+                observer.observe(document, { childList: true, subtree: true });
+            }
+        }
+    }
+
+    function ensureStylesInjected({ sinflix = false, buzzheavier = false, paste = false } = {}) {
+        let combined = '';
+        if (!injectedStyleBlocks.base) {
+            combined += baseCss;
+            injectedStyleBlocks.base = true;
+        }
+        if (sinflix && !injectedStyleBlocks.sinflix) {
+            combined += sinflixCss;
+            injectedStyleBlocks.sinflix = true;
+        }
+        if (buzzheavier && !injectedStyleBlocks.buzzheavier) {
+            combined += buzzheavierCss;
+            injectedStyleBlocks.buzzheavier = true;
+        }
+        if (paste && !injectedStyleBlocks.paste) {
+            combined += pasteCss;
+            injectedStyleBlocks.paste = true;
+        }
+        if (combined) {
+            appendStyleText(combined);
+        }
+    }
+
+    {
+        const initHost = (window.location.hostname || '').toLowerCase();
+        const isKnownSinFlix = isSinFlixSiteUrl(window.location.href);
+        // Capture before page handlers can cancel the browser's native context menu.
+        window.addEventListener('contextmenu', event => {
+            if (isKnownSinFlix || (isActiveSinFlixPage && !isLocalFile)) event.stopImmediatePropagation();
+        }, true);
+        const isKnownBuzz = initHost.includes('buzzheavier.com');
+        const isKnownOtherCompanion = initHost.includes('transfer.it') ||
+            initHost.includes('mega.nz') ||
+            initHost.includes('fetchrr.io') ||
+            initHost.includes('fileditchfiles.me');
+        const isLocalFile = window.location.protocol === 'file:' || /\.mhtml?$/i.test(window.location.pathname || '');
+        if (isKnownSinFlix || isKnownBuzz || isPasteDomain || isKnownOtherCompanion || isLocalFile) {
+            ensureStylesInjected({
+                sinflix: isKnownSinFlix || isLocalFile,
+                buzzheavier: isKnownBuzz,
+                paste: isPasteDomain
             });
-            observer.observe(document, { childList: true, subtree: true });
         }
     }
 
     // --- Dynamic Island logic ---
     let matches = [];
     let activeMatchIndex = -1;
+    let lastSearchedQuery = '';
 
     function escapeRegex(string) {
         return string.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
@@ -5241,6 +6662,7 @@
 
     function performSearch(query) {
         clearHighlights();
+        lastSearchedQuery = query || '';
         if (!query || query.length < 2) {
             updateCounter(0, 0);
             return;
@@ -5305,9 +6727,6 @@
         activeMatchIndex = -1;
     }
 
-    const sfxSettingCache = new Map();
-    const sfxIsBlank = v => v === undefined || v === null || v === '';
-
     function getSetting(key, defaultValue) {
         if (sfxSettingCache.has(key)) {
             const cached = sfxSettingCache.get(key);
@@ -5327,13 +6746,22 @@
                 }
             } catch (e) { console.warn('SinFlixModifier localStorage error:', e); }
         }
-        const finalVal = sfxIsBlank(val) ? defaultValue : val;
-        if (fromGM && !fromLS) {
-            try { if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(finalVal)); } catch (e) {}
+        let finalVal = (val !== undefined && val !== null && val !== '') ? val : defaultValue;
+        if (typeof defaultValue === 'boolean' && typeof finalVal === 'string') {
+            if (finalVal.toLowerCase() === 'true') finalVal = true;
+            else if (finalVal.toLowerCase() === 'false') finalVal = false;
+        }
+        if (fromGM) {
+            try {
+                const serialized = JSON.stringify(finalVal);
+                if (localStorage.getItem(key) !== serialized) {
+                    localStorage.setItem(key, serialized);
+                }
+            } catch (e) {}
         } else if (fromLS && !fromGM && typeof GM_setValue !== 'undefined') {
             try { GM_setValue(key, finalVal); } catch (e) {}
         }
-        sfxSettingCache.set(key, sfxIsBlank(val) ? undefined : val);
+        sfxSettingCache.set(key, sfxIsBlank(val) ? undefined : finalVal);
         return finalVal;
     }
 
@@ -5383,7 +6811,7 @@
         if (anchor.closest('.admonition, blockquote, .sfx-project-note, h1,h2,h3,h4,h5,h6')) return false;
         const heading = getArticleSectionHeading(anchor);
         if (!includeSideProjects && heading && /side\s*projects?/i.test(heading.textContent)) return false;
-        const row = anchor.closest('p,li,tr');
+        const row = anchor.closest('p,li,tr,.sfx-completed-drama-item');
         return !!row && (!!row.querySelector('.sfx-drama-title') || /\[[^\]]*\b(?:\d{3,4}p|4k)\b/i.test(row.textContent));
     }
 
@@ -5536,6 +6964,11 @@
         }
     }
 
+    function createAppleSpinner(size = 18) {
+        const blades = '<span></span>'.repeat(12);
+        return `<span class="sfx-apple-spinner" style="--sfx-spin-size:${size}px" aria-hidden="true">${blades}</span>`;
+    }
+
     function buildSettingsDialog(wrap) {
         const oldView = wrap.querySelector('#sfx-island-settings-view');
         const groups = [...oldView.querySelectorAll('.sfx-settings-section-title')].map(heading => ({ name: heading.textContent.trim(), group: heading.nextElementSibling }));
@@ -5543,27 +6976,33 @@
         close.setAttribute('aria-label', 'Close settings');
         close.setAttribute('type', 'button');
         const pages = [
-            ['general', 'General', 'Make SinFlix fit your everyday browsing.', 'M12 8v8m-4-4h8', '#858a94'],
-            ['links', 'Links & downloads', 'Choose how download links look and open.', 'M10 7l3-3a4 4 0 0 1 6 6l-4 4M14 17l-3 3a4 4 0 0 1-6-6l4-4', '#538ce0'],
-            ['drama', 'Drama actions', 'Control what happens when you select a title.', 'M4 5h16v14H4zM4 9h16', '#8064dd'],
-            ['tmdb', 'TheMovieDB', 'Connect artwork, ratings, cast, and episode information.', 'M8 5v14l11-7z', '#bd659a'],
-            ['hosts', 'Download hosts', 'Manage enhancements for your download services.', 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4', '#cc8a43'],
-            ['about', 'About', 'SinFlix Modifier and helpful links.', 'M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', '#6e8995']
+            ['general', 'General', 'Everyday browsing, navigation, and chat preferences.', '<rect x="4" y="6" width="16" height="4" rx="2"/><circle cx="9" cy="8" r="1.4" fill="currentColor" stroke="none"/><rect x="4" y="14" width="16" height="4" rx="2"/><circle cx="15" cy="16" r="1.4" fill="currentColor" stroke="none"/>', 'linear-gradient(145deg,#9ea4b0,#6b707a)'],
+            ['links', 'Links & downloads', 'Choose how download links look and open.', '<path d="M10 13a5 5 0 0 0 7.07 0l2.43-2.43a5 5 0 0 0-7.07-7.07L11 4.93"/><path d="M14 11a5 5 0 0 0-7.07 0L4.5 13.43a5 5 0 0 0 7.07 7.07L13 19.07"/>', 'linear-gradient(145deg,#38bdf8,#0a84ff)'],
+            ['drama', 'Drama actions', 'Control what happens when you click a drama title.', '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" stroke="none"/>', 'linear-gradient(145deg,#a78bfa,#5e5ce6)'],
+            ['tmdb', 'TheMovieDB', 'Connect posters, ratings, trailers, cast, and episodes.', '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6-4.4-4.3 6.1-.9z"/>', 'linear-gradient(145deg,#ff6482,#ff2d55)'],
+            ['hosts', 'Download hosts', 'Customize BuzzHeavier, Transfer.it, pst.moe, and PrivateBin.', '<path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 17.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5"/>', 'linear-gradient(145deg,#ffb340,#ff9500)'],
+            ['about', 'About', 'SinFlix Modifier and helpful links.', '<path d="M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0"/>', '#6e8995']
         ];
-        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '26.12.6';
+        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '26.12.27';
         const dialog = document.createElement('dialog');
         dialog.id = 'sfx-settings-dialog';
         dialog.setAttribute('closedby', 'any');
-        dialog.setAttribute('aria-labelledby', 'sfx-settings-brand');
+        dialog.setAttribute('aria-label', 'SinFlix Settings');
         dialog.innerHTML = `<div class="sfx-settings-layout">
             <aside class="sfx-settings-sidebar">
-                <div class="sfx-settings-brand"><span class="sfx-settings-logo" aria-hidden="true">S</span><div><strong id="sfx-settings-brand">SinFlix</strong><span>Settings</span></div></div>
-                <label class="sfx-settings-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" class="sfx-settings-search-input" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></label>
-                <nav aria-label="Settings categories">${pages.map(([id, label, , path, color]) => `<button type="button" data-settings-page="${id}"><span class="sfx-settings-nav-icon" style="background:${color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></span>${escapeHtml(label)}</button>`).join('')}</nav>
+                <div class="sfx-settings-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+                    <input type="search" id="sfx-settings-search-input" placeholder="Search settings" aria-label="Search settings" autocomplete="off" />
+                </div>
+                <nav aria-label="Settings categories">${pages.map(([id, label, , iconMarkup, bg]) => `<button type="button" data-settings-page="${id}"><span class="sfx-settings-nav-icon" style="background:${bg}"><svg viewBox="0 0 24 24" aria-hidden="true">${iconMarkup}</svg></span><span>${label}</span></button>`).join('')}</nav>
             </aside>
-            <div class="sfx-settings-scroll-container sfx-settings-main">${pages.map(([id, label, description]) => `<section data-settings-panel="${id}" hidden><h2>${escapeHtml(label)}</h2><p class="sfx-settings-intro">${description}</p></section>`).join('')}<p class="sfx-settings-empty" role="status" hidden>No settings match your search.</p></div>
+            <div class="sfx-settings-scroll-container sfx-settings-main">${pages.map(([id, label, description]) => `<section data-settings-panel="${id}" hidden><h2>${label}</h2><p class="sfx-settings-intro">${description}</p></section>`).join('')}<div class="sfx-settings-empty" id="sfx-settings-empty" hidden>No matching settings found.</div></div>
         </div>`;
         dialog.appendChild(close);
+        const aboutBody = document.createElement('div');
+        aboutBody.className = 'sfx-settings-about';
+        aboutBody.innerHTML = `<p>SinFlix Modifier <strong>${escapeHtml(version)}</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>`;
+        dialog.querySelector('[data-settings-panel="about"]').appendChild(aboutBody);
 
         const mapping = { 'General Layout': 'general', 'Drama Title Click Options': 'drama', 'TheMovieDB': 'tmdb', 'Download Enhancements': 'links' };
         for (const { name, group } of groups) {
@@ -5581,27 +7020,31 @@
         const appearanceHeading = document.createElement('h3');
         appearanceHeading.textContent = 'Link appearance';
         linkGroup.before(appearanceHeading);
-
-        const aboutBody = document.createElement('div');
-        aboutBody.className = 'sfx-settings-about';
-        aboutBody.innerHTML = `<p>SinFlix Modifier <strong>${escapeHtml(version)}</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>`;
-        dialog.querySelector('[data-settings-panel="about"]').appendChild(aboutBody);
-
         const descriptions = {
             'sfx-toggle-back-to-top': 'Quickly return to the top of long pages.',
             'sfx-toggle-move-ongoing': 'Show ongoing dramas before completed titles.',
-            'sfx-toggle-drama-search': 'Open title actions when you select a drama.',
-            'sfx-toggle-tmdb-enabled': 'Show artwork, ratings, cast, and episode details.',
+            'sfx-toggle-completed-old-view': 'Show a button to load all completed dramas from the split pages directly on SinFlix.',
+            'sfx-select-chat-style': 'Open SinFlix Chat in a popup window or a new browser tab.',
+            'sfx-toggle-drama-search': 'Open drama details or quick actions when you click a title.',
+            'sfx-toggle-tmdb-enabled': 'Show artwork, ratings, trailers, cast, and episode details.',
             'sfx-toggle-compact-download-links': 'Replace long URLs with host names. Short names keep their suffix, such as x.gd.',
-            'sfx-toggle-buzzheavier': 'Turn plain BuzzHeavier IDs into working links.',
-            'sfx-toggle-buzzheavier-split': 'Group episodes by video quality.',
-            'sfx-toggle-mega-fetchrr': 'Show the Fetchrr shortcut on Mega pages.'
+            'sfx-toggle-buzzheavier': 'Turn plain BuzzHeavier IDs into clickable links.',
+            'sfx-toggle-buzzheavier-ui': 'Enable the redesigned BuzzHeavier download card and row action capsules.',
+            'sfx-toggle-buzzheavier-split': 'Group BuzzHeavier files into separate sections by video quality.',
+            'sfx-toggle-buzzheavier-copy-all': 'Show a button to copy all direct download links in a section.',
+            'sfx-toggle-buzzheavier-custom-select': 'Choose specific episodes before copying links.',
+            'sfx-toggle-transferit-ui': 'Enable enhanced copy buttons and summary actions on Transfer.it.',
+            'sfx-toggle-transferit-copy-all': 'Show a Copy All action for Transfer.it folder listings.',
+            'sfx-toggle-pst-dark': 'Apply a dark reading theme on pst.moe.',
+            'sfx-toggle-pst-copy-options': 'Group links by quality with copy actions on pst.moe.',
+            'sfx-toggle-pst-same-tab': 'Open pst.moe links in the current tab.',
+            'sfx-toggle-darklab-dark': 'Apply a dark reading theme on p.darklab.sh and 0g.gg.',
+            'sfx-toggle-darklab-copy-options': 'Group links by quality with copy actions on PrivateBin pages.',
+            'sfx-toggle-darklab-same-tab': 'Open PrivateBin links in the current tab.'
         };
-        const ROW = '.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row';
-        const LABEL = '.sfx-switch-label, .sfx-select-label, .sfx-input-label';
-        for (const input of dialog.querySelectorAll('input, select')) {
-            const row = input.closest(ROW);
-            const label = row && row.querySelector(LABEL);
+        for (const input of dialog.querySelectorAll('input:not(#sfx-settings-search-input), select')) {
+            const row = input.closest('.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row');
+            const label = row && row.querySelector('.sfx-switch-label, .sfx-select-label, .sfx-input-label');
             if (!label) continue;
             input.setAttribute('aria-label', label.textContent);
             if (descriptions[input.id]) {
@@ -5617,102 +7060,172 @@
                 input.setAttribute('aria-describedby', hint.id);
             }
         }
+        const searchInput = dialog.querySelector('#sfx-settings-search-input');
+        const emptyEl = dialog.querySelector('#sfx-settings-empty');
+        let currentPageId = 'general';
 
-        const panels = [...dialog.querySelectorAll('[data-settings-panel]')];
-        const navButtons = [...dialog.querySelectorAll('[data-settings-page]')];
-        const main = dialog.querySelector('.sfx-settings-main');
-        const search = dialog.querySelector('.sfx-settings-search-input');
-        const empty = dialog.querySelector('.sfx-settings-empty');
-        let currentPage = 'general';
+        const resetSearchVisibility = () => {
+            dialog.querySelectorAll('.sfx-settings-group, .sfx-settings-group h3, [data-settings-panel] h3, .sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row, .sfx-settings-row-divider, .sfx-settings-btn-row, .sfx-settings-guide-card').forEach(el => {
+                el.hidden = false;
+            });
+            emptyEl.hidden = true;
+        };
 
         const selectPage = id => {
-            currentPage = id;
-            for (const panel of panels) panel.hidden = panel.dataset.settingsPanel !== id;
-            for (const button of navButtons) {
+            currentPageId = id;
+            if (searchInput) {
+                searchInput.value = '';
+                resetSearchVisibility();
+            }
+            for (const panel of dialog.querySelectorAll('[data-settings-panel]')) {
+                const active = panel.dataset.settingsPanel === id;
+                panel.hidden = !active;
+                panel.classList.remove('sfx-panel-active');
+                if (active) {
+                    void panel.offsetWidth;
+                    panel.classList.add('sfx-panel-active');
+                }
+            }
+            for (const button of dialog.querySelectorAll('[data-settings-page]')) {
                 if (button.dataset.settingsPage === id) button.setAttribute('aria-current', 'page');
                 else button.removeAttribute('aria-current');
             }
-            main.scrollTop = 0;
+            dialog.querySelector('.sfx-settings-main').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
         };
 
-        // Search matches row labels/hints and section headings across every page.
-        const runSearch = raw => {
-            const q = raw.trim().toLowerCase();
-            dialog.classList.toggle('sfx-searching', !!q);
-            let anyHit = false;
-            for (const panel of panels) {
-                let panelHit = false;
-                for (const group of panel.querySelectorAll('.sfx-settings-group')) {
-                    const prev = group.previousElementSibling;
-                    const heading = prev && prev.tagName === 'H3' ? prev : null;
-                    const headingHit = !!q && !!heading && heading.textContent.toLowerCase().includes(q);
-                    let groupHit = false;
-                    for (const row of group.querySelectorAll(ROW)) {
-                        const text = (row.querySelector('.sfx-setting-copy') || row.querySelector(LABEL) || row).textContent.toLowerCase();
-                        const hit = !q || headingHit || text.includes(q);
-                        row.classList.toggle('sfx-search-miss', !hit);
-                        groupHit = groupHit || hit;
-                    }
-                    group.classList.toggle('sfx-search-miss', !groupHit);
-                    if (heading) heading.classList.toggle('sfx-search-miss', !groupHit);
-                    panelHit = panelHit || groupHit;
+        if (searchInput) {
+            dialog.addEventListener('keydown', e => {
+                if (e.key === '/' && !e.target.matches('input, select, textarea')) {
+                    e.preventDefault();
+                    searchInput.focus();
                 }
-                if (q) panel.hidden = !panelHit;
-                anyHit = anyHit || panelHit;
-            }
-            if (!q) selectPage(currentPage);
-            else main.scrollTop = 0;
-            empty.hidden = !q || anyHit;
-        };
+            });
+            dialog.addEventListener('cancel', e => {
+                if (searchInput.value) {
+                    e.preventDefault();
+                    selectPage(currentPageId);
+                    searchInput.blur();
+                }
+            });
+            searchInput.addEventListener('input', () => {
+                const q = searchInput.value.trim().toLowerCase();
+                if (!q) {
+                    selectPage(currentPageId);
+                    return;
+                }
+                let totalMatches = 0;
+                for (const panel of dialog.querySelectorAll('[data-settings-panel]')) {
+                    let panelMatches = 0;
+                    const groupsInPanel = panel.querySelectorAll('.sfx-settings-group');
+                    groupsInPanel.forEach(group => {
+                        const rows = [...group.querySelectorAll('.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row')];
+                        const heading = group.previousElementSibling;
+                        const headingHit = heading?.tagName === 'H3' && heading.textContent.toLowerCase().includes(q);
+                        let groupMatches = 0;
+                        rows.forEach(row => {
+                            const match = headingHit || row.textContent.toLowerCase().includes(q);
+                            row.hidden = !match;
+                            if (match) groupMatches++;
+                        });
+                        group.querySelectorAll('.sfx-settings-row-divider').forEach(div => { div.hidden = true; });
+                        group.querySelectorAll('.sfx-settings-btn-row, .sfx-settings-guide-card').forEach(extra => {
+                            extra.hidden = groupMatches === 0 || !extra.textContent.toLowerCase().includes(q);
+                        });
+                        group.hidden = groupMatches === 0;
+                        const prevHeading = group.previousElementSibling;
+                        if (prevHeading && prevHeading.tagName === 'H3') prevHeading.hidden = groupMatches === 0;
+                        panelMatches += groupMatches;
+                    });
+                    panel.hidden = panelMatches === 0;
+                    panel.classList.toggle('sfx-panel-active', panelMatches > 0);
+                    totalMatches += panelMatches;
+                }
+                emptyEl.hidden = totalMatches > 0;
+                for (const button of dialog.querySelectorAll('[data-settings-page]')) {
+                    button.removeAttribute('aria-current');
+                }
+            });
+        }
 
-        for (const button of navButtons) button.addEventListener('click', () => {
-            if (search.value) { search.value = ''; runSearch(''); }
-            selectPage(button.dataset.settingsPage);
-        });
-        search.addEventListener('input', () => runSearch(search.value));
-        dialog.addEventListener('keydown', e => {
-            if (e.key === '/' && !e.target.matches('input, select, textarea')) { e.preventDefault(); search.focus(); }
-        });
-        dialog.addEventListener('cancel', e => {
-            if (search.value) { e.preventDefault(); search.value = ''; runSearch(''); search.blur(); }
-        });
-        dialog.addEventListener('close', () => { if (search.value) { search.value = ''; runSearch(''); } });
-
+        for (const button of dialog.querySelectorAll('[data-settings-page]')) button.addEventListener('click', () => selectPage(button.dataset.settingsPage));
         selectPage('general');
         oldView.replaceWith(dialog);
         if (!('closedBy' in HTMLDialogElement.prototype)) {
             const outside = e => { const r = dialog.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
             let pressedOutside = false;
-            dialog.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
-            dialog.addEventListener('pointerup', e => { if (pressedOutside && outside(e)) dialog.close(); });
+            dialog.addEventListener('pointerdown', e => { pressedOutside = e.button === 0 && outside(e); });
+            dialog.addEventListener('pointerup', e => { if (e.button === 0 && pressedOutside && outside(e)) dialog.close(); });
         }
     }
 
     function mountCornerControls(wrap) {
         // Keep this class: the status toasts and island-state logic depend on it.
         wrap.classList.add('sfx-corner-controls');
-        let stack = document.getElementById('sfx-fab-stack');
-        if (!stack) {
-            stack = document.createElement('div');
-            stack.id = 'sfx-fab-stack';
-            stack.setAttribute('role', 'group');
-            stack.setAttribute('aria-label', 'SinFlix tools');
-            document.body.appendChild(stack);
-        }
-        // Top to bottom: Chat, then Settings (nearest the corner / back-to-top).
-        for (const [id, label, aria] of [
-            ['sfx-island-chat', 'SinFlix Chat', 'Open SinFlix Chat'],
-            ['sfx-island-settings', 'Settings', 'Open settings']
-        ]) {
-            const button = wrap.querySelector('#' + id) || document.getElementById(id);
-            if (!button) continue;
-            button.classList.remove('sfx-island-action'); // drop the island's !important transparent styling
-            button.type = 'button';
-            button.dataset.label = label;
-            button.setAttribute('aria-label', aria);
-            button.removeAttribute('title');
-            stack.appendChild(button);
-        }
+        const actions = document.createElement('div');
+        actions.id = 'sfx-corner-actions';
+        actions.className = 'sfx-corner-actions';
+        actions.setAttribute('role', 'toolbar');
+        actions.setAttribute('aria-label', 'SinFlix quick actions');
+
+        const searchToggle = document.createElement('button');
+        searchToggle.id = 'sfx-dock-search-btn';
+        searchToggle.className = 'sfx-dock-btn';
+        searchToggle.type = 'button';
+        searchToggle.setAttribute('aria-label', 'Search page');
+        searchToggle.setAttribute('aria-expanded', 'false');
+        searchToggle.setAttribute('aria-controls', 'sfx-island-default-view');
+        searchToggle.dataset.tooltip = 'Search';
+        searchToggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" class="sfx-dock-stroke"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
+
+        const sep = document.createElement('span');
+        sep.className = 'sfx-dock-sep';
+        sep.setAttribute('aria-hidden', 'true');
+
+        const chatBtn = wrap.querySelector('#sfx-island-chat');
+        chatBtn.type = 'button';
+        chatBtn.classList.add('sfx-dock-btn');
+        chatBtn.setAttribute('aria-label', 'Open SinFlix Chat');
+        chatBtn.dataset.tooltip = 'SinFlix Chat';
+        chatBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" class="sfx-dock-stroke"><path d="M5 5.5h14A2.5 2.5 0 0 1 21.5 8v7a2.5 2.5 0 0 1-2.5 2.5h-7.2L7 21v-3.5H5A2.5 2.5 0 0 1 2.5 15V8A2.5 2.5 0 0 1 5 5.5Z"/><path d="M7.5 10h9M7.5 13.5h5.5"/></svg>';
+
+        const settingsBtn = wrap.querySelector('#sfx-island-settings');
+        settingsBtn.type = 'button';
+        settingsBtn.classList.add('sfx-dock-btn');
+        settingsBtn.setAttribute('aria-label', 'Open settings');
+        settingsBtn.dataset.tooltip = 'Settings';
+        settingsBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" class="sfx-dock-stroke"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
+
+        // Remove unused inline divider left behind in default view
+        const oldDivider = wrap.querySelector('#sfx-island-default-view .sfx-island-divider');
+        if (oldDivider) oldDivider.remove();
+
+        actions.append(searchToggle, sep, chatBtn, settingsBtn);
+        wrap.append(actions);
+
+        const searchInput = wrap.querySelector('#sfx-island-input');
+        const closeSearch = () => {
+            wrap.classList.remove('sfx-search-open');
+            searchToggle.setAttribute('aria-expanded', 'false');
+        };
+        searchToggle.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const open = wrap.classList.toggle('sfx-search-open');
+            searchToggle.setAttribute('aria-expanded', String(open));
+            if (open && searchInput) {
+                setTimeout(() => searchInput.focus(), 40);
+            }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && wrap.classList.contains('sfx-search-open')) {
+                closeSearch();
+                searchToggle.focus();
+            }
+        });
+        document.addEventListener('pointerdown', (e) => {
+            if (e.button === 0 && wrap.classList.contains('sfx-search-open') && !wrap.contains(e.target)) {
+                closeSearch();
+            }
+        });
         buildSettingsDialog(wrap);
     }
 
@@ -5732,6 +7245,7 @@
         const selectDownloadStyle = wrap.querySelector('#sfx-select-download-style');
         const toggleDramaSearch = wrap.querySelector('#sfx-toggle-drama-search');
         const toggleMoveOngoing = wrap.querySelector('#sfx-toggle-move-ongoing');
+        const toggleCompletedOldView = wrap.querySelector('#sfx-toggle-completed-old-view');
         const toggleMegaFetchrr = wrap.querySelector('#sfx-toggle-mega-fetchrr');
         const selectMegaFetchrrStyle = wrap.querySelector('#sfx-select-mega-fetchrr-style');
         const selectChatStyle = wrap.querySelector('#sfx-select-chat-style');
@@ -5858,9 +7372,31 @@
             }, 250);
         });
 
+        input.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            e.stopPropagation();
+            clearTimeout(debounceTimer);
+            const q = input.value.trim();
+            if (!q) {
+                performSearch('');
+                return;
+            }
+            if (q !== lastSearchedQuery || matches.length === 0) {
+                performSearch(q);
+            } else {
+                activeMatchIndex = e.shiftKey
+                    ? (activeMatchIndex - 1 + matches.length) % matches.length
+                    : (activeMatchIndex + 1) % matches.length;
+                highlightActiveMatch();
+                updateCounter(activeMatchIndex + 1, matches.length);
+            }
+        });
+
         clearBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             input.value = '';
+            lastSearchedQuery = '';
             clearBtn.style.display = 'none';
             performSearch('');
             input.focus();
@@ -5869,15 +7405,16 @@
         // Action buttons listeners
         chatBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const style = getSetting('sfx-chat-open-style', 'tab');
+            const rawStyle = getSetting('sfx-chat-open-style', 'popup');
+            const style = rawStyle === 'tab' ? 'tab' : 'popup';
             const chatUrl = 'https://my.cbox.ws/sin-flix';
-            if (style === 'popup') {
-                const w = 900, h = 650;
-                const left = Math.round((screen.width - w) / 2);
-                const top = Math.round((screen.height - h) / 2);
-                window.open(chatUrl, '_blank', `width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,status=no,location=yes`);
+            if (style === 'tab') {
+                window.open(chatUrl, '_blank', 'noopener,noreferrer');
             } else {
-                window.open(chatUrl, '_blank');
+                const w = 520, h = 720;
+                const left = Math.max(0, Math.round((screen.width - w) / 2));
+                const top = Math.max(0, Math.round((screen.height - h) / 2));
+                window.open(chatUrl, 'sinflix_chat', `popup=yes,width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,status=no,resizable=yes,scrollbars=yes`);
             }
         });
 
@@ -6001,31 +7538,51 @@
             }
         });
 
-        toggleMegaFetchrr.checked = getSetting('sfx-mega-fetchrr-enabled', true);
-        toggleMegaFetchrr.addEventListener('change', () => {
-            setSetting('sfx-mega-fetchrr-enabled', toggleMegaFetchrr.checked);
-            if (window.location.hostname.includes('mega.nz')) showMegaFetchrrPill();
-        });
+        if (toggleCompletedOldView) {
+            toggleCompletedOldView.checked = getSetting('sfx-completed-old-view', true);
+            toggleCompletedOldView.addEventListener('change', () => {
+                setSetting('sfx-completed-old-view', toggleCompletedOldView.checked);
+                if (typeof syncCompletedOldViewFn === 'function') {
+                    syncCompletedOldViewFn();
+                }
+            });
+        }
 
-        selectMegaFetchrrStyle.value = getSetting('sfx-mega-fetchrr-open-style', 'tab');
-        selectMegaFetchrrStyle.addEventListener('change', () => {
-            setSetting('sfx-mega-fetchrr-open-style', selectMegaFetchrrStyle.value);
-        });
+        if (toggleMegaFetchrr) {
+            toggleMegaFetchrr.checked = getSetting('sfx-mega-fetchrr-enabled', true);
+            toggleMegaFetchrr.addEventListener('change', () => {
+                setSetting('sfx-mega-fetchrr-enabled', toggleMegaFetchrr.checked);
+                if (window.location.hostname.includes('mega.nz')) showMegaFetchrrPill();
+            });
+        }
 
-        selectChatStyle.value = getSetting('sfx-chat-open-style', 'tab');
-        selectChatStyle.addEventListener('change', () => {
-            setSetting('sfx-chat-open-style', selectChatStyle.value);
-        });
+        if (selectMegaFetchrrStyle) {
+            selectMegaFetchrrStyle.value = getSetting('sfx-mega-fetchrr-open-style', 'tab');
+            selectMegaFetchrrStyle.addEventListener('change', () => {
+                setSetting('sfx-mega-fetchrr-open-style', selectMegaFetchrrStyle.value);
+            });
+        }
+
+        if (selectChatStyle) {
+            const storedChatStyle = getSetting('sfx-chat-open-style', 'popup');
+            const normalizedChatStyle = storedChatStyle === 'tab' ? 'tab' : 'popup';
+            selectChatStyle.value = normalizedChatStyle;
+            selectChatStyle.addEventListener('change', () => {
+                setSetting('sfx-chat-open-style', selectChatStyle.value);
+            });
+        }
 
         selectDramaStyle.value = getSetting('sfx-drama-search-open-style', 'tab');
         selectDramaStyle.addEventListener('change', () => {
             setSetting('sfx-drama-search-open-style', selectDramaStyle.value);
         });
 
-        selectFileDitchStyle.value = getSetting('sfx-fileditch-open-style', 'popup');
-        selectFileDitchStyle.addEventListener('change', () => {
-            setSetting('sfx-fileditch-open-style', selectFileDitchStyle.value);
-        });
+        if (selectFileDitchStyle) {
+            selectFileDitchStyle.value = getSetting('sfx-fileditch-open-style', 'popup');
+            selectFileDitchStyle.addEventListener('change', () => {
+                setSetting('sfx-fileditch-open-style', selectFileDitchStyle.value);
+            });
+        }
 
         inputGoogleSuffix.value = getSetting('sfx-google-search-suffix', 'TV Series');
         inputGoogleSuffix.addEventListener('input', () => {
@@ -6229,7 +7786,9 @@
         if (!root) return;
         const blockquotes = root.querySelectorAll('blockquote');
         const dayRegex = /daily|monday|tuesday|wednesday|thursday|friday|saturday|sunday/i;
+        const toTitleCase = str => str.toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase());
         blockquotes.forEach(bq => {
+            if (bq.classList.contains('sfx-day-header')) return;
             const p = bq.querySelector('p');
             if (!p) return;
             const text = p.textContent.trim();
@@ -6241,93 +7800,50 @@
                 const openParenIdx = text.indexOf('(');
                 if (openParenIdx !== -1) {
                     titleText = text.slice(0, openParenIdx).trim();
-                    noteText = text.slice(openParenIdx).trim();
+                    noteText = text.slice(openParenIdx).trim().replace(/^\(+|\)+$/g, '').trim();
+                    if (/^note\s*:/i.test(noteText)) {
+                        noteText = '';
+                    }
                 }
+                const displayTitle = toTitleCase(titleText);
 
                 bq.innerHTML = `
                     <div class="sfx-day-header-wrap">
-                        <div class="sfx-day-header-main">
-                            <svg class="sfx-day-icon" viewBox="0 0 24 24">
-                                <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zm-7 5H7v2h5v-2zm4 0h-3v2h3v-2zm-4 4H7v2h5v-2zm4 0h-3v2h3v-2z"/>
+                        <span class="sfx-day-pill">
+                            <svg class="sfx-day-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="3" y="5" width="18" height="16" rx="3"/>
+                                <path d="M16 3v4M8 3v4M3 10h18"/>
                             </svg>
-                            <span class="sfx-day-title">${titleText}</span>
-                        </div>
-                        ${noteText ? `<span class="sfx-day-note">${noteText}</span>` : ''}
+                            <span class="sfx-day-title">${escapeHtml(displayTitle)}</span>
+                        </span>
+                        <span class="sfx-day-rule" aria-hidden="true"></span>
+                        ${noteText ? `<span class="sfx-day-note">${escapeHtml(noteText)}</span>` : ''}
                     </div>
                 `;
             }
         });
     }
 
-    function setupCompletedDramasFilter(content) {
-        if (!content) return;
-        const completedHeader = document.getElementById('completed-korean-dramas');
-        if (!completedHeader) return;
-
-        let listP = completedHeader.nextElementSibling;
-        // Skip the orange warning paragraph if it exists
-        if (listP && (listP.querySelector('span[style*="color:orange"]') || listP.textContent.includes('dead links'))) {
-            listP = listP.nextElementSibling;
-        }
-
-        if (!listP || listP.tagName !== 'P') return;
-
-        const childNodes = Array.from(listP.childNodes);
-        const items = [];
-        let currentItemNodes = [];
-
-        childNodes.forEach(node => {
-            if (node.nodeName === 'BR') {
-                if (currentItemNodes.length > 0) {
-                    items.push(currentItemNodes);
-                    currentItemNodes = [];
-                }
-            } else {
-                currentItemNodes.push(node);
-            }
-        });
-        if (currentItemNodes.length > 0) {
-            items.push(currentItemNodes);
-        }
+    function renderCompletedDramasList(items, insertParent, insertBeforeNode) {
+        if (!insertParent) return null;
+        insertParent.querySelectorAll('#sfx-completed-dramas-container, .sfx-filter-container').forEach(el => el.remove());
 
         const container = document.createElement('div');
         container.id = 'sfx-completed-dramas-container';
 
-        items.forEach(nodes => {
-            // Check if the item contains non-whitespace text or has element children
-            const hasContent = nodes.some(n => {
-                if (n.nodeType === Node.ELEMENT_NODE) return true;
-                if (n.nodeType === Node.TEXT_NODE && n.textContent.trim().length > 0) return true;
-                return false;
-            });
-            if (!hasContent) return;
-
-            let text = '';
-            nodes.forEach(n => {
-                text += n.textContent;
-            });
-
-            const epMatch = text.match(/\((\d+)\s*ep/i);
-            let episodes = null;
-            if (epMatch) {
-                episodes = parseInt(epMatch[1], 10);
-            }
-
+        items.forEach(item => {
+            if (!item || !item.nodes || item.nodes.length === 0) return;
             const itemDiv = document.createElement('div');
             itemDiv.className = 'sfx-completed-drama-item';
             itemDiv.style.marginBottom = '6px';
-            if (episodes !== null) {
-                itemDiv.dataset.episodes = episodes;
+            if (item.episodes !== null && !isNaN(item.episodes)) {
+                itemDiv.dataset.episodes = item.episodes;
             }
-
-            nodes.forEach(node => {
-                itemDiv.appendChild(node);
+            item.nodes.forEach(node => {
+                if (node) itemDiv.appendChild(node);
             });
-
             container.appendChild(itemDiv);
         });
-
-        listP.parentNode.replaceChild(container, listP);
 
         // Calculate counts for each range dynamically
         const dramaItems = container.querySelectorAll('.sfx-completed-drama-item');
@@ -6345,7 +7861,6 @@
             }
         });
 
-        // Create filter chips container
         const filterContainer = document.createElement('div');
         filterContainer.className = 'sfx-filter-container';
 
@@ -6365,43 +7880,28 @@
             itemsToFilter.forEach(item => {
                 const episodes = parseInt(item.dataset.episodes, 10);
                 let visible = false;
-
                 if (rangeKey === 'all') {
                     visible = true;
                 } else if (isNaN(episodes)) {
                     visible = false;
                 } else {
                     switch (rangeKey) {
-                        case '12':
-                            visible = (episodes <= 12);
-                            break;
-                        case '16':
-                            visible = (episodes > 12 && episodes <= 16);
-                            break;
-                        case '20':
-                            visible = (episodes > 16 && episodes <= 20);
-                            break;
-                        case '30':
-                            visible = (episodes > 20 && episodes <= 30);
-                            break;
-                        case '50':
-                            visible = (episodes > 30 && episodes <= 50);
-                            break;
-                        case '100':
-                            visible = (episodes > 50 && episodes <= 100);
-                            break;
-                        case '100+':
-                            visible = (episodes > 100);
-                            break;
+                        case '12': visible = (episodes <= 12); break;
+                        case '16': visible = (episodes > 12 && episodes <= 16); break;
+                        case '20': visible = (episodes > 16 && episodes <= 20); break;
+                        case '30': visible = (episodes > 20 && episodes <= 30); break;
+                        case '50': visible = (episodes > 30 && episodes <= 50); break;
+                        case '100': visible = (episodes > 50 && episodes <= 100); break;
+                        case '100+': visible = (episodes > 100); break;
                     }
                 }
-
                 item.style.display = visible ? '' : 'none';
             });
         }
 
         filterRanges.forEach(range => {
             const chip = document.createElement('button');
+            chip.type = 'button';
             chip.className = 'sfx-filter-chip';
             if (range.key === 'all') chip.classList.add('sfx-active');
 
@@ -6418,7 +7918,6 @@
             }
 
             chip.dataset.key = range.key;
-
             chip.addEventListener('click', () => {
                 filterContainer.querySelectorAll('.sfx-filter-chip').forEach(c => c.classList.remove('sfx-active'));
                 chip.classList.add('sfx-active');
@@ -6428,7 +7927,251 @@
             filterContainer.appendChild(chip);
         });
 
-        container.parentNode.insertBefore(filterContainer, container);
+        insertParent.insertBefore(filterContainer, insertBeforeNode || null);
+        insertParent.insertBefore(container, insertBeforeNode || null);
+        return { container, filterContainer, count: dramaItems.length };
+    }
+
+    function setupCompletedDramasFilter(content) {
+        if (!content) return;
+        const { header, contentEls } = extractCompletedSectionElements(content);
+        if (!header || contentEls.length === 0) return;
+
+        const items = extractDramaItemsFromElements(contentEls);
+        const hasDramaItems = items.some(i => i.hasListingMarker);
+        const parent = contentEls[0].parentNode;
+        if (!parent) return;
+
+        // Case A: Direct drama listing (e.g. completed-drama sub-sites or main site if dramas are listed directly)
+        if (hasDramaItems) {
+            const anchor = contentEls[0];
+            renderCompletedDramasList(items, parent, anchor);
+            contentEls.forEach(el => el.remove());
+            syncCompletedOldViewFn = null;
+            return;
+        }
+
+        // Case B: Split-links mode (main page links to separate completed-drama pages)
+        const subsiteLinks = extractCompletedSubsiteLinksFromDoc(document, window.location.href);
+        if (subsiteLinks.length === 0) {
+            // Do not render an empty/useless episode filter bar
+            syncCompletedOldViewFn = null;
+            return;
+        }
+
+        // Dynamically sync discovered sub-site URLs into storage (never hardcoded)
+        const discoveredUrls = subsiteLinks.map(l => l.url);
+        const cachedUrls = getCachedCompletedSubsiteUrls();
+        const cachedNorm = cachedUrls.map(u => normalizePageUrl(u)).sort().join('|');
+        const discoveredNorm = discoveredUrls.map(u => normalizePageUrl(u)).sort().join('|');
+        const lastUpdated = Number(getSetting(COMPLETED_SUBSITE_UPDATED_AT_KEY, 0)) || 0;
+        if (cachedNorm !== discoveredNorm || Date.now() - lastUpdated >= COMPLETED_SUBSITE_REFRESH_MS) {
+            saveCompletedSubsiteUrls(discoveredUrls);
+        }
+
+        const state = {
+            loaded: false,
+            loading: false,
+            errorMsg: '',
+            failedCount: 0,
+            succeededCount: 0,
+            loadedCount: 0
+        };
+
+        const createSpinnerIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="animation: sfx-spin 1s linear infinite;"><path d="M12 4V2A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8z"/></svg>`;
+        const createLoadIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+
+        function clearLoadedOldView() {
+            parent.querySelectorAll('#sfx-completed-dramas-container, .sfx-filter-container').forEach(el => el.remove());
+            contentEls.forEach(el => { el.style.display = ''; });
+            state.loaded = false;
+            state.loadedCount = 0;
+            state.succeededCount = 0;
+            state.failedCount = 0;
+        }
+
+        async function loadAllSubsiteDramas() {
+            if (state.loading) return;
+            state.loading = true;
+            state.errorMsg = '';
+            renderOldViewBar();
+
+            const total = subsiteLinks.length;
+            let completed = 0;
+            const results = new Array(total).fill(null);
+
+            const updateProgress = () => {
+                const btn = parent.querySelector('#sfx-load-old-view-btn');
+                if (btn) {
+                    btn.innerHTML = `${createSpinnerIcon()}<span>Loading completed dramas (${completed}/${total})...</span>`;
+                }
+            };
+            updateProgress();
+
+            await Promise.all(subsiteLinks.map(async (link, idx) => {
+                try {
+                    const html = await makeSfxRequest(link.url);
+                    const doc = new DOMParser().parseFromString(html, 'text/html');
+                    const parsedArticle = doc.querySelector('.entry-text article') || doc.querySelector('article') || doc.body;
+                    const { contentEls: remoteContentEls } = extractCompletedSectionElements(parsedArticle);
+                    const remoteItems = extractDramaItemsFromElements(remoteContentEls);
+                    const validItems = remoteItems.filter(i => i.hasListingMarker);
+                    results[idx] = { ok: validItems.length > 0, items: validItems, url: link.url };
+                } catch (_) {
+                    results[idx] = { ok: false, items: [], url: link.url };
+                } finally {
+                    completed++;
+                    updateProgress();
+                }
+            }));
+
+            const combinedItems = [];
+            let succeeded = 0;
+            let failed = 0;
+            for (const res of results) {
+                if (res && res.ok) {
+                    succeeded++;
+                    for (const item of res.items) {
+                        const importedNodes = [];
+                        for (const n of item.nodes) {
+                            const cloned = document.importNode(n, true);
+                            const clean = sanitizeImportedNode(cloned);
+                            if (clean) importedNodes.push(clean);
+                        }
+                        if (importedNodes.length > 0) {
+                            combinedItems.push({
+                                nodes: importedNodes,
+                                text: item.text,
+                                episodes: item.episodes,
+                                hasListingMarker: item.hasListingMarker
+                            });
+                        }
+                    }
+                } else {
+                    failed++;
+                }
+            }
+
+            state.loading = false;
+            if (!getSetting('sfx-completed-old-view', true)) {
+                syncCompletedOldView();
+                return;
+            }
+
+            if (combinedItems.length === 0) {
+                state.errorMsg = `Could not load completed dramas from the ${total} linked page${total === 1 ? '' : 's'}. Check your connection or try again.`;
+                renderOldViewBar();
+                return;
+            }
+
+            contentEls.forEach(el => { el.style.display = 'none'; });
+            const rendered = renderCompletedDramasList(combinedItems, parent, contentEls[0]);
+            state.loaded = true;
+            state.succeededCount = succeeded;
+            state.failedCount = failed;
+            state.loadedCount = rendered ? rendered.count : combinedItems.length;
+            state.errorMsg = failed > 0 ? `Loaded partial list (${failed} of ${total} page${total === 1 ? '' : 's'} failed to load).` : '';
+
+            renderOldViewBar();
+
+            if (rendered && rendered.container) {
+                enhancePageContent(rendered.container);
+                refreshDownloadLinkLabels(rendered.container);
+            }
+        }
+
+        function renderOldViewBar() {
+            const oldBar = parent.querySelector('#sfx-old-view-bar');
+            if (oldBar) oldBar.remove();
+
+            if (!getSetting('sfx-completed-old-view', true)) {
+                return;
+            }
+
+            const bar = document.createElement('div');
+            bar.id = 'sfx-old-view-bar';
+            bar.className = 'sfx-old-view-bar';
+
+            if (!state.loaded) {
+                const btn = document.createElement('button');
+                btn.id = 'sfx-load-old-view-btn';
+                btn.type = 'button';
+                btn.className = 'sfx-old-view-btn';
+                btn.disabled = state.loading;
+                if (state.loading) {
+                    btn.innerHTML = `${createSpinnerIcon()}<span>Loading completed dramas (0/${subsiteLinks.length})...</span>`;
+                } else {
+                    const label = state.errorMsg ? 'Retry Loading Completed Dramas' : 'Load Completed Dramas';
+                    btn.innerHTML = `${createLoadIcon()}<span>${label}</span>`;
+                }
+                btn.addEventListener('click', loadAllSubsiteDramas);
+                bar.appendChild(btn);
+
+                const meta = document.createElement('span');
+                meta.className = 'sfx-old-view-meta';
+                meta.textContent = `From ${subsiteLinks.length} linked page${subsiteLinks.length === 1 ? '' : 's'}`;
+                bar.appendChild(meta);
+            } else {
+                const dot = document.createElement('span');
+                dot.className = 'sfx-old-view-dot';
+                dot.setAttribute('aria-hidden', 'true');
+                bar.appendChild(dot);
+
+                const meta = document.createElement('span');
+                meta.className = 'sfx-old-view-meta';
+                meta.textContent = `${state.loadedCount} dramas · ${state.succeededCount}/${subsiteLinks.length} pages`;
+                bar.appendChild(meta);
+
+                const collapseBtn = document.createElement('button');
+                collapseBtn.id = 'sfx-collapse-old-view-btn';
+                collapseBtn.type = 'button';
+                collapseBtn.className = 'sfx-old-view-secondary-btn';
+                collapseBtn.textContent = 'Show Links Only';
+                collapseBtn.addEventListener('click', () => {
+                    clearLoadedOldView();
+                    state.errorMsg = '';
+                    renderOldViewBar();
+                });
+                bar.appendChild(collapseBtn);
+
+                if (state.failedCount > 0) {
+                    const retryBtn = document.createElement('button');
+                    retryBtn.id = 'sfx-load-old-view-btn';
+                    retryBtn.type = 'button';
+                    retryBtn.className = 'sfx-old-view-secondary-btn';
+                    retryBtn.textContent = 'Retry';
+                    retryBtn.addEventListener('click', () => {
+                        clearLoadedOldView();
+                        loadAllSubsiteDramas();
+                    });
+                    bar.appendChild(retryBtn);
+                }
+            }
+
+            if (state.errorMsg) {
+                const errEl = document.createElement('div');
+                errEl.className = 'sfx-old-view-error';
+                errEl.textContent = state.errorMsg;
+                bar.appendChild(errEl);
+            }
+
+            const insertRef = parent.querySelector('.sfx-filter-container') || contentEls[0];
+            parent.insertBefore(bar, insertRef);
+        }
+
+        function syncCompletedOldView() {
+            if (!getSetting('sfx-completed-old-view', true)) {
+                const oldBar = parent.querySelector('#sfx-old-view-bar');
+                if (oldBar) oldBar.remove();
+                clearLoadedOldView();
+                state.errorMsg = '';
+                return;
+            }
+            renderOldViewBar();
+        }
+
+        syncCompletedOldViewFn = syncCompletedOldView;
+        syncCompletedOldView();
     }
 
     function enhancePageContent(root) {
@@ -7443,7 +9186,7 @@
                         if (isOpenSameTab) {
                             anchor.target = '_self';
                             anchor.addEventListener('click', function(e) {
-                                if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+                                if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
                                 e.preventDefault();
                                 window.location.href = this.href;
                             });
@@ -7528,7 +9271,7 @@
                         if (isOpenSameTab) {
                             anchor.target = '_self';
                             anchor.addEventListener('click', function(e) {
-                                if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+                                if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
                                 e.preventDefault();
                                 window.location.href = this.href;
                             });
@@ -7761,7 +9504,7 @@
             return;
         }
 
-        const isMainPage = window.location.href.includes('rentry.co/sin-flix') || window.location.href.includes('rentry.co/sin0flix') || window.location.href.includes('text.is/Sinflix');
+        const isMainPage = isActiveSinFlixPage || isSinFlixSiteUrl(window.location.href);
 
         if (isMainPage) {
             // Restore search bar state
@@ -7820,7 +9563,7 @@
 
     function resolveBuzzDownloadUrlsFromDoc(doc, baseUrl) {
         const base = (baseUrl && baseUrl.startsWith('http')) ? baseUrl : 'https://buzzheavier.com';
-        let anchors = Array.from(doc.querySelectorAll('a[hx-get*="/download"]'));
+        let anchors = Array.from(doc.querySelectorAll('[hx-get*="/download"]'));
         const seen = new Set();
         anchors = anchors.filter(a => {
             const v = a.getAttribute('hx-get');
@@ -8050,25 +9793,11 @@
 
     function enhanceBuzzheavierContent() {
         try {
+            if (!document.body) return;
             // ALWAYS add the styling class to body on buzzheavier.com since table styling has no on/off toggle
             document.body.classList.add('sfx-bh-enhanced');
 
             const isEnhance = getSetting('sfx-buzzheavier-ui-enhancements', true);
-
-            // Try by ID first (live BuzzHeavier page uses id="tbody"), fallback to first non-sfx tbody
-            let tbody = document.getElementById('tbody');
-            if (!tbody) {
-                // find the first table tbody that isn't one of our quality sub-tbodies
-                // and isn't nested inside a td (BuzzHeavier rows have nested tables)
-                const allTbodies = Array.from(document.querySelectorAll('table.fs > tbody, .mx-auto > div > table > tbody'));
-                tbody = allTbodies.find(tb => !tb.id.startsWith('sfx-tbody')) || null;
-                if (!tbody) {
-                    const fallbackTbodies = Array.from(document.querySelectorAll('table > tbody'));
-                    tbody = fallbackTbodies.find(tb => !tb.id.startsWith('sfx-tbody') && !tb.closest('td')) || null;
-                }
-            }
-            const isListPage = tbody !== null;
-            const isSinglePage = !isListPage && !!document.querySelector('a[hx-get*="/download"]');
 
             const isFileAnchor = (a) => {
                 if (!a || !a.href) return false;
@@ -8080,14 +9809,36 @@
                 return href.includes('buzzheavier.com/') || path.startsWith('/') || !path.includes('://');
             };
 
+            const hasSingleDownload = !!document.querySelector('[hx-get*="/download"]');
+
+            // Try by ID first (live BuzzHeavier page uses id="tbody"), fallback to first non-sfx tbody with file links
+            let tbody = document.getElementById('tbody');
+            if (!tbody && !hasSingleDownload) {
+                // find the first table tbody that isn't one of our quality sub-tbodies
+                // and isn't nested inside a td (BuzzHeavier rows have nested tables)
+                const allTbodies = Array.from(document.querySelectorAll('table.fs > tbody, .mx-auto > div > table > tbody'));
+                tbody = allTbodies.find(tb => !tb.id.startsWith('sfx-tbody') && Array.from(tb.children).some(tr => tr.tagName === 'TR')) || null;
+                if (!tbody) {
+                    const fallbackTbodies = Array.from(document.querySelectorAll('table > tbody'));
+                    tbody = fallbackTbodies.find(tb => {
+                        if (tb.id.startsWith('sfx-tbody') || tb.closest('td')) return false;
+                        return Array.from(tb.children).some(tr => tr.tagName === 'TR' && Array.from(tr.querySelectorAll('a[href]')).some(isFileAnchor));
+                    }) || null;
+                }
+            }
+            const isListPage = tbody !== null && Array.from(tbody.children).some(el => el.tagName === 'TR');
+            const isSinglePage = !isListPage && hasSingleDownload;
+
             const addCapsuleToRow = (row, link) => {
                 const td = link.closest('td') || link.parentNode;
                 if (td && !row.querySelector('.sfx-bh-row-capsule')) {
                     td.style.position = 'relative';
                     td.style.overflow = 'hidden';
+                    td.style.paddingRight = '68px';
 
                     link.style.display = 'inline-block';
-                    link.style.maxWidth = 'calc(100% - 64px)';
+                    link.style.minWidth = '0';
+                    link.style.flex = '1 1 auto';
                     link.style.overflow = 'hidden';
                     link.style.textOverflow = 'ellipsis';
                     link.style.whiteSpace = 'nowrap';
@@ -8123,9 +9874,13 @@
 
             const removeCapsules = () => {
                 document.querySelectorAll('.sfx-bh-row-capsule').forEach(el => el.remove());
+                document.querySelectorAll('table tbody tr td').forEach(td => {
+                    if (td.style.paddingRight === '68px') td.style.paddingRight = '';
+                });
                 document.querySelectorAll('table tbody tr td a').forEach(link => {
                     link.style.display = '';
-                    link.style.maxWidth = '';
+                    link.style.minWidth = '';
+                    link.style.flex = '';
                     link.style.overflow = '';
                     link.style.textOverflow = '';
                     link.style.whiteSpace = '';
@@ -8136,15 +9891,23 @@
             // --- Quality split helpers ---
             const extractQuality = (filename) => {
                 const m = filename.match(/(\d{3,4})p/i);
-                return m ? parseInt(m[1], 10) : null;
+                if (m) return parseInt(m[1], 10);
+                if (/\b4k\b/i.test(filename)) return 2160;
+                return null;
             };
 
             const removeQualitySplit = () => {
                 cancelActiveSelection();
-                document.querySelectorAll('.sfx-quality-section').forEach(el => el.remove());
+                document.querySelectorAll('.sfx-quality-section, .sfx-bh-toolbar').forEach(el => el.remove());
                 // Show the original table again
                 const origTable = document.getElementById('tbody') ? document.getElementById('tbody').closest('table') : document.querySelector('table.fs') || document.querySelector('table');
-                if (origTable) origTable.style.display = '';
+                if (origTable) {
+                    origTable.style.display = '';
+                    if (origTable.parentElement && origTable.parentElement.dataset.sfxOverflowAdjusted) {
+                        origTable.parentElement.style.overflow = '';
+                        delete origTable.parentElement.dataset.sfxOverflowAdjusted;
+                    }
+                }
             };
 
             const selectCustomForGroup = (table, groupRows, labelText) => {
@@ -8357,6 +10120,151 @@
                 shouldApplyQualitySplit = qualityGroups.size > 0;
             }
 
+            const createBuzzQualityHeader = ({ label, qualityKey, groupRows, table, isCopyAllEnabled, isCustomSelectEnabled }) => {
+                // Calculate total size for this group
+                let totalBytes = 0;
+                groupRows.forEach(row => {
+                    let sizeCell = row.children ? row.children[1] : null;
+                    if (sizeCell && !/^\d+(\.\d+)?\s*[a-zA-Z]+$/.test(sizeCell.textContent.trim())) {
+                        sizeCell = Array.from(row.children).find(child => /^\d+(\.\d+)?\s*[a-zA-Z]+$/.test(child.textContent.trim()));
+                    }
+                    if (sizeCell) {
+                        totalBytes += parseSize(sizeCell.textContent.trim());
+                    }
+                });
+                const totalSizeFormatted = formatSize(totalBytes);
+
+                const header = document.createElement('div');
+                header.className = 'sfx-quality-header';
+
+                let copyBtnHtml = '';
+                if (isCopyAllEnabled && isCustomSelectEnabled) {
+                    copyBtnHtml = `
+                        <div class="sfx-copy-dropdown-container">
+                            <button class="sfx-bh-copy-dropdown-trigger" title="Copy options">
+                                <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                                <span>Copy</span>
+                                <svg viewBox="0 0 24 24" class="sfx-dropdown-arrow"><path d="M7 10l5 5 5-5z"/></svg>
+                            </button>
+                            <div class="sfx-copy-dropdown-menu">
+                                <button class="sfx-dropdown-item sfx-copy-all-item">
+                                    <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                                    <span>Copy All Links</span>
+                                </button>
+                                <div class="sfx-dropdown-divider"></div>
+                                <button class="sfx-dropdown-item sfx-custom-select-item">
+                                    <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                                    <span>Select Custom</span>
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                } else if (isCopyAllEnabled) {
+                    copyBtnHtml = `
+                        <button class="sfx-bh-copy-all-btn" title="Resolve and copy all direct links for ${escapeHtml(label)}">
+                            <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                            Copy All
+                        </button>
+                    `;
+                } else if (isCustomSelectEnabled) {
+                    copyBtnHtml = `
+                        <button class="sfx-bh-select-custom-btn" title="Select custom links for ${escapeHtml(label)}">
+                            <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                            Select
+                        </button>
+                    `;
+                }
+
+                header.innerHTML = `
+                    <div class="sfx-quality-info">
+                        <span class="sfx-quality-badge" data-quality="${escapeHtml(qualityKey || 'other')}">
+                            <svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM5 15h14v3H5z"/></svg>
+                            ${escapeHtml(label)}
+                        </span>
+                        <span class="sfx-quality-meta">${groupRows.length} Ep${groupRows.length !== 1 ? 's' : ''}</span>
+                        <span class="sfx-quality-dot"></span>
+                        <span class="sfx-quality-size">${totalSizeFormatted}</span>
+                    </div>
+                    <div class="sfx-quality-actions" style="display: flex; align-items: center; gap: 8px;">
+                        ${copyBtnHtml}
+                    </div>
+                `;
+
+                if (isCopyAllEnabled && isCustomSelectEnabled) {
+                    const ddContainer = header.querySelector('.sfx-copy-dropdown-container');
+                    const trigger = ddContainer.querySelector('.sfx-bh-copy-dropdown-trigger');
+                    const menu = ddContainer.querySelector('.sfx-copy-dropdown-menu');
+
+                    trigger.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+
+                        const isShown = menu.classList.contains('sfx-show');
+                        document.querySelectorAll('.sfx-copy-dropdown-menu.sfx-show').forEach(m => {
+                            m.classList.remove('sfx-show');
+                            m.parentElement.classList.remove('sfx-active');
+                        });
+
+                        if (!isShown) {
+                            menu.classList.add('sfx-show');
+                            ddContainer.classList.add('sfx-active');
+                        }
+                    });
+
+                    menu.querySelector('.sfx-copy-all-item').addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        menu.classList.remove('sfx-show');
+                        ddContainer.classList.remove('sfx-active');
+                        copyAllLinksForGroup(groupRows, label);
+                    });
+
+                    menu.querySelector('.sfx-custom-select-item').addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        menu.classList.remove('sfx-show');
+                        ddContainer.classList.remove('sfx-active');
+                        selectCustomForGroup(table, groupRows, label);
+                    });
+                } else if (isCopyAllEnabled) {
+                    const btn = header.querySelector('.sfx-bh-copy-all-btn');
+                    if (btn) {
+                        btn.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            copyAllLinksForGroup(groupRows, label);
+                        });
+                    }
+                } else if (isCustomSelectEnabled) {
+                    const btn = header.querySelector('.sfx-bh-select-custom-btn');
+                    if (btn) {
+                        btn.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            selectCustomForGroup(table, groupRows, label);
+                        });
+                    }
+                }
+
+                return header;
+            };
+
+            const ensureDropdownDismissInit = () => {
+                if (!window.sfxDropdownInit) {
+                    window.sfxDropdownInit = true;
+                    document.addEventListener('click', () => {
+                        document.querySelectorAll('.sfx-copy-dropdown-menu.sfx-show').forEach(m => {
+                            m.classList.remove('sfx-show');
+                            m.parentElement.classList.remove('sfx-active');
+                        });
+                    });
+                }
+            };
+
+            const isCopyAllEnabled = getSetting('sfx-bh-copy-all', true);
+            const isCustomSelectEnabled = getSetting('sfx-bh-custom-select', true);
+            const origTable = tbody.closest('table');
+
             if (shouldApplyQualitySplit) {
                 // Sort qualities descending (highest first), unknown (0) last
                 const sortedQualities = Array.from(qualityGroups.keys()).sort((a, b) => {
@@ -8365,10 +10273,14 @@
                     return b - a;
                 });
 
-                const origTable = tbody.closest('table');
                 if (origTable) {
                     const container = origTable.parentElement;
                     const thead = origTable.querySelector('thead');
+
+                    if (container) {
+                        container.style.overflow = 'visible';
+                        container.dataset.sfxOverflowAdjusted = '1';
+                    }
 
                     sortedQualities.forEach(quality => {
                         const groupRows = qualityGroups.get(quality);
@@ -8394,158 +10306,51 @@
                         const section = document.createElement('div');
                         section.className = 'sfx-quality-section';
 
-                        // Calculate total size for this group
-                        let totalBytes = 0;
-                        groupRows.forEach(row => {
-                            let sizeCell = row.children ? row.children[1] : null;
-                            if (sizeCell && !/^\d+(\.\d+)?\s*[a-zA-Z]+$/.test(sizeCell.textContent.trim())) {
-                                sizeCell = Array.from(row.children).find(child => /^\d+(\.\d+)?\s*[a-zA-Z]+$/.test(child.textContent.trim()));
-                            }
-                            if (sizeCell) {
-                                totalBytes += parseSize(sizeCell.textContent.trim());
-                            }
-                        });
-                        const totalSizeFormatted = formatSize(totalBytes);
-
-                        // Quality header
-                        const header = document.createElement('div');
-                        header.className = 'sfx-quality-header';
                         const label = quality === 0 ? 'Other' : `${quality}p`;
-
-                        let copyBtnHtml = '';
-                        const isCopyAllEnabled = getSetting('sfx-bh-copy-all', true);
-                        const isCustomSelectEnabled = getSetting('sfx-bh-custom-select', true);
-
-                        if (isCopyAllEnabled && isCustomSelectEnabled) {
-                            copyBtnHtml = `
-                                <div class="sfx-copy-dropdown-container">
-                                    <button class="sfx-bh-copy-dropdown-trigger" title="Copy options">
-                                        <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-                                        <span>Copy</span>
-                                        <svg viewBox="0 0 24 24" class="sfx-dropdown-arrow"><path d="M7 10l5 5 5-5z"/></svg>
-                                    </button>
-                                    <div class="sfx-copy-dropdown-menu">
-                                        <button class="sfx-dropdown-item sfx-copy-all-item">
-                                            <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-                                            <span>Copy All Links</span>
-                                        </button>
-                                        <div class="sfx-dropdown-divider"></div>
-                                        <button class="sfx-dropdown-item sfx-custom-select-item">
-                                            <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-                                            <span>Select Custom</span>
-                                        </button>
-                                    </div>
-                                </div>
-                            `;
-                        } else if (isCopyAllEnabled) {
-                            copyBtnHtml = `
-                                <button class="sfx-bh-copy-all-btn" title="Resolve and copy all direct links for ${label}">
-                                    <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-                                    Copy All
-                                </button>
-                            `;
-                        } else if (isCustomSelectEnabled) {
-                            copyBtnHtml = `
-                                <button class="sfx-bh-select-custom-btn" title="Select custom links for ${label}">
-                                    <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-                                    Select
-                                </button>
-                            `;
-                        }
-
-                        header.innerHTML = `
-                            <div class="sfx-quality-info">
-                                <span class="sfx-quality-badge">
-                                    <svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM5 15h14v3H5z"/></svg>
-                                    ${label}
-                                </span>
-                                <span class="sfx-quality-meta">${groupRows.length} Ep${groupRows.length !== 1 ? 's' : ''}</span>
-                                <span class="sfx-quality-dot"></span>
-                                <span class="sfx-quality-size">${totalSizeFormatted}</span>
-                            </div>
-                            <div class="sfx-quality-actions" style="display: flex; align-items: center; gap: 8px;">
-                                ${copyBtnHtml}
-                            </div>
-                        `;
+                        const header = createBuzzQualityHeader({
+                            label,
+                            qualityKey: quality === 0 ? 'other' : String(quality),
+                            groupRows,
+                            table,
+                            isCopyAllEnabled,
+                            isCustomSelectEnabled
+                        });
                         section.appendChild(header);
 
-                        if (isCopyAllEnabled && isCustomSelectEnabled) {
-                            const container = header.querySelector('.sfx-copy-dropdown-container');
-                            const trigger = container.querySelector('.sfx-bh-copy-dropdown-trigger');
-                            const menu = container.querySelector('.sfx-copy-dropdown-menu');
+                        const tableWrap = document.createElement('div');
+                        tableWrap.className = 'sfx-bh-table-wrap';
+                        tableWrap.style.overflowX = 'auto';
+                        tableWrap.appendChild(table);
+                        section.appendChild(tableWrap);
 
-                            trigger.addEventListener('click', (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-
-                                const isShown = menu.classList.contains('sfx-show');
-
-                                document.querySelectorAll('.sfx-copy-dropdown-menu.sfx-show').forEach(m => {
-                                    m.classList.remove('sfx-show');
-                                    m.parentElement.classList.remove('sfx-active');
-                                });
-
-                                if (!isShown) {
-                                    menu.classList.add('sfx-show');
-                                    container.classList.add('sfx-active');
-                                }
-                            });
-
-                            menu.querySelector('.sfx-copy-all-item').addEventListener('click', (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                menu.classList.remove('sfx-show');
-                                container.classList.remove('sfx-active');
-                                copyAllLinksForGroup(groupRows, label);
-                            });
-
-                            menu.querySelector('.sfx-custom-select-item').addEventListener('click', (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                menu.classList.remove('sfx-show');
-                                container.classList.remove('sfx-active');
-                                selectCustomForGroup(table, groupRows, label);
-                            });
-                        } else if (isCopyAllEnabled) {
-                            const btn = header.querySelector('.sfx-bh-copy-all-btn');
-                            if (btn) {
-                                btn.addEventListener('click', (e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    copyAllLinksForGroup(groupRows, label);
-                                });
-                            }
-                        } else if (isCustomSelectEnabled) {
-                            const btn = header.querySelector('.sfx-bh-select-custom-btn');
-                            if (btn) {
-                                btn.addEventListener('click', (e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    selectCustomForGroup(table, groupRows, label);
-                                });
-                            }
-                        }
-
-                        section.appendChild(table);
                         if (container) container.insertBefore(section, origTable);
                     });
 
-                    // Add global listener to close all dropdowns when clicking outside
-                    if (!window.sfxDropdownInit) {
-                        window.sfxDropdownInit = true;
-                        document.addEventListener('click', () => {
-                            document.querySelectorAll('.sfx-copy-dropdown-menu.sfx-show').forEach(m => {
-                                m.classList.remove('sfx-show');
-                                m.parentElement.classList.remove('sfx-active');
-                            });
-                        });
-                    }
+                    ensureDropdownDismissInit();
 
                     // Hide the original table
                     origTable.style.display = 'none';
                     console.log(`SinFlix Modifier: Split table into ${qualityGroups.size} quality groups.`);
                 }
             } else {
+                if (origTable && (isCopyAllEnabled || isCustomSelectEnabled)) {
+                    const container = origTable.parentElement;
+                    if (container) {
+                        container.style.overflow = 'visible';
+                        container.dataset.sfxOverflowAdjusted = '1';
+                        const toolbar = createBuzzQualityHeader({
+                            label: 'All Files',
+                            qualityKey: 'all',
+                            groupRows: rows,
+                            table: origTable,
+                            isCopyAllEnabled,
+                            isCustomSelectEnabled
+                        });
+                        toolbar.classList.add('sfx-bh-toolbar');
+                        container.insertBefore(toolbar, origTable);
+                        ensureDropdownDismissInit();
+                    }
+                }
                 console.log(`SinFlix Modifier: Not splitting table. Found ${qualityGroups.size} qualities.`);
             }
 
@@ -8553,10 +10358,13 @@
             if (!isEnhance) {
                 removeCapsules();
             } else {
-                // Add capsules to the visible rows (quality-split tables or original)
-                const visibleTbodies = document.querySelectorAll('.sfx-quality-section tbody');
-                const targetRows = visibleTbodies.length > 0
-                    ? Array.from(document.querySelectorAll('.sfx-quality-section tbody tr'))
+                // Add capsules to visible outer rows only (never nested inner table rows)
+                const splitTables = document.querySelectorAll('.sfx-quality-section table');
+                const targetRows = splitTables.length > 0
+                    ? Array.from(splitTables).flatMap(tbl => {
+                        const tb = Array.from(tbl.children).find(el => el.tagName === 'TBODY');
+                        return tb ? Array.from(tb.children).filter(el => el.tagName === 'TR') : [];
+                    })
                     : rows;
 
                 targetRows.forEach(row => {
@@ -8568,9 +10376,9 @@
             }
         } else if (isSinglePage) {
             const downloadRow = document.querySelector('.download-row');
-            const s1Btn = document.querySelector('a[hx-get*="/download"]:not([hx-get*="alt=true"])');
-            const s2Btn = document.querySelector('a[hx-get*="/download"][hx-get*="alt=true"]');
-            const previewBtn = document.querySelector('a[hx-get*="/preview"]');
+            const s1Btn = document.querySelector('[hx-get*="/download"]:not([hx-get*="alt=true"])');
+            const s2Btn = document.querySelector('[hx-get*="/download"][hx-get*="alt=true"]');
+            const previewBtn = document.querySelector('[hx-get*="/preview"]');
 
             const s1Hx = s1Btn ? s1Btn.getAttribute('hx-get') : '';
             const s2Hx = s2Btn ? s2Btn.getAttribute('hx-get') : '';
@@ -8599,7 +10407,7 @@
                         });
                     }
 
-                    const mirrorBtn = downloadRow.querySelector('a[hx-get*="alt=true"]');
+                    const mirrorBtn = downloadRow.querySelector('[hx-get*="alt=true"]');
                     if (mirrorBtn && !mirrorBtn.dataset.sfxBound) {
                         mirrorBtn.dataset.sfxBound = 'true';
                         mirrorBtn.addEventListener('click', function(e) {
@@ -9145,24 +10953,37 @@
         const host = window.location.hostname;
         const isBuzzheavier = host.includes('buzzheavier.com') ||
                               document.querySelector('meta[name="application-name"][content="buzzheavier.com"]') !== null ||
-                              document.querySelector('.download-row a[hx-get*="/download"]') !== null;
+                              document.querySelector('[hx-get*="/download"]') !== null ||
+                              ((window.location.protocol === 'file:' || /\.mhtml?$/i.test(window.location.pathname || '')) && document.querySelector('table.fs #tbody') !== null);
 
         if (isBuzzheavier) {
             try {
+                ensureStylesInjected({ buzzheavier: true });
                 let bhObserver = null;
                 let bhDebounce = null;
+                let bhListenersBound = false;
+
+                function observeRoot() {
+                    if (bhObserver && document.documentElement) {
+                        bhObserver.observe(document.documentElement, { childList: true, subtree: true });
+                    }
+                }
 
                 function runEnhance() {
+                    if (!document.body) return;
                     if (bhObserver) bhObserver.disconnect();
                     try {
                         enhanceBuzzheavierContent();
                     } catch(e) {
                         console.error('SinFlixModifier error on buzzheavier.com:', e);
                     } finally {
-                        if (bhObserver) {
-                            bhObserver.observe(document.body, { childList: true, subtree: true });
-                        }
+                        observeRoot();
                     }
+                }
+
+                function scheduleEnhance(delay = 120) {
+                    clearTimeout(bhDebounce);
+                    bhDebounce = setTimeout(runEnhance, delay);
                 }
 
                 // Expose runEnhance so settings toggles can call it
@@ -9174,37 +10995,62 @@
                         const el = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
                         if (!el) return false;
 
-                        // If the mutation happened directly on document.body, check if the added/removed nodes are our ignored wrappers
-                        if (target === document.body) {
+                        if (target === document.body || target === document.documentElement) {
                             const nodes = Array.from(m.addedNodes).concat(Array.from(m.removedNodes));
                             const allIgnored = nodes.every(node => {
-                                if (node.nodeType !== Node.ELEMENT_NODE) return true; // ignore text nodes, comments etc.
+                                if (node.nodeType !== Node.ELEMENT_NODE) return true;
                                 return node.id === 'sfx-island-wrap' ||
+                                       node.id === 'sfx-corner-status' ||
                                        node.id === 'sfx-back-to-top' ||
-                                       node.classList.contains('sfx-quality-section');
+                                       node.classList.contains('sfx-quality-section') ||
+                                       node.classList.contains('sfx-bh-toolbar') ||
+                                       node.classList.contains('sfx-bh-table-wrap') ||
+                                       node.classList.contains('sfx-bh-single-card') ||
+                                       node.classList.contains('sfx-notification');
                             });
                             if (allIgnored) return true;
                         }
 
                         return el.closest('#sfx-island-wrap') ||
+                               el.closest('#sfx-corner-status') ||
                                el.closest('#sfx-back-to-top') ||
                                el.closest('.sfx-quality-section') ||
+                               el.closest('.sfx-bh-toolbar') ||
+                               el.closest('.sfx-bh-table-wrap') ||
                                el.closest('.sfx-bh-single-card') ||
-                               el.closest('.sfx-bh-row-capsule');
+                               el.closest('.sfx-bh-row-capsule') ||
+                               el.closest('.sfx-notification');
                     });
                     if (ignore) return;
 
-                    clearTimeout(bhDebounce);
-                    bhDebounce = setTimeout(runEnhance, 120);
+                    scheduleEnhance(120);
                 });
 
-                runEnhance();
-                bhObserver.observe(document.body, { childList: true, subtree: true });
+                if (!bhListenersBound) {
+                    bhListenersBound = true;
+                    ['htmx:afterSwap', 'htmx:afterSettle', 'htmx:load', 'pageshow', 'load'].forEach(evt => {
+                        document.addEventListener(evt, () => scheduleEnhance(80));
+                        if (evt === 'pageshow' || evt === 'load') {
+                            window.addEventListener(evt, () => scheduleEnhance(80));
+                        }
+                    });
+                }
+
+                if (document.body) {
+                    runEnhance();
+                    setTimeout(() => {
+                        const hasUi = document.querySelector('.sfx-quality-section, .sfx-bh-toolbar, .sfx-bh-row-capsule, .sfx-bh-single-card');
+                        if (!hasUi) runEnhance();
+                    }, 350);
+                } else {
+                    observeRoot();
+                    document.addEventListener('DOMContentLoaded', () => runEnhance(), { once: true });
+                }
 
                 // First time visit notice
-                const alertSeen = GM_getValue('sfx-bh-alert-seen', false);
+                const alertSeen = getSetting('sfx-bh-alert-seen', false);
                 if (!alertSeen) {
-                    GM_setValue('sfx-bh-alert-seen', true);
+                    setSetting('sfx-bh-alert-seen', true);
                     setTimeout(() => {
                         alert("Notice: If you are using uBlock Origin or other adblockers, please consider disabling them on BuzzHeavier to get the full experience (preventing API request blocks)!");
                         showProgressIsland("Adblock Notice: Disable uBlock Origin for best experience", "warning");
@@ -9280,7 +11126,7 @@
                 if (getSetting('sfx-pst-open-same-tab', true)) {
                     document.addEventListener('click', (e) => {
                         if (!getSetting('sfx-pst-open-same-tab', true)) return;
-                        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+                        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
 
                         const anchor = e.target.closest('a[href]');
                         if (!anchor) return;
@@ -9313,7 +11159,7 @@
                 if (getSetting('sfx-darklab-open-same-tab', true)) {
                     document.addEventListener('click', (e) => {
                         if (!getSetting('sfx-darklab-open-same-tab', true)) return;
-                        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+                        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
 
                         const anchor = e.target.closest('a[href]');
                         if (!anchor) return;
@@ -9399,6 +11245,24 @@
             return;
         }
 
+        const isMain = isMainSinFlixUrl(window.location.href);
+        const isCachedSub = !isMain && isCachedCompletedSubsiteUrl(window.location.href);
+        const isLocal = window.location.protocol === 'file:' || /\.mhtml?$/i.test(window.location.pathname || '');
+
+        if (!isMain && !isCachedSub && !isLocal) {
+            if (!isPotentialSinFlixCompletedSubsite(document)) {
+                return;
+            }
+            // Newly discovered or changed SinFlix completed sub-site URL: refresh cache asynchronously
+            refreshCompletedSubsiteUrls({ force: true }).catch(() => {});
+        } else if (isCachedSub) {
+            // Twice-weekly background refresh when visiting a known completed sub-site
+            refreshCompletedSubsiteUrls({ force: false }).catch(() => {});
+        }
+
+        isActiveSinFlixPage = true;
+        ensureStylesInjected({ sinflix: true });
+
         const content = document.querySelector('.entry-text article');
         if (content) {
             if (getSetting('sfx-move-ongoing-top', false)) {
@@ -9406,8 +11270,8 @@
             }
             enhanceDayHeaders(content);
             enhanceProjectNotes(content);
-            enhancePageContent(content);
             setupCompletedDramasFilter(content);
+            enhancePageContent(content);
         }
         // Create and append the dynamic island wrap
         const wrap = document.createElement('div');
@@ -9468,11 +11332,19 @@
                             </label>
                         </div>
                         <div class="sfx-settings-row-divider"></div>
+                        <div class="sfx-switch-row">
+                            <span class="sfx-switch-label">Old Completed Dramas View</span>
+                            <label class="sfx-switch">
+                                <input type="checkbox" id="sfx-toggle-completed-old-view">
+                                <span class="sfx-slider"></span>
+                            </label>
+                        </div>
+                        <div class="sfx-settings-row-divider"></div>
                         <div class="sfx-settings-select-row">
                             <span class="sfx-select-label">Chat Box Style</span>
                             <select id="sfx-select-chat-style">
-                                <option value="tab">New Tab</option>
                                 <option value="popup">Popup Window</option>
+                                <option value="tab">New Tab</option>
                             </select>
                         </div>
                     </div>
@@ -9560,31 +11432,6 @@
                                 <option value="tab">New Tab</option>
                                 <option value="popup">Popup Window</option>
                                 <option value="self">Same Page</option>
-                            </select>
-                        </div>
-                        <div class="sfx-settings-row-divider"></div>
-                        <div class="sfx-switch-row">
-                            <span class="sfx-switch-label">Mega &rarr; Fetchrr Pill</span>
-                            <label class="sfx-switch">
-                                <input type="checkbox" id="sfx-toggle-mega-fetchrr">
-                                <span class="sfx-slider"></span>
-                            </label>
-                        </div>
-                        <div class="sfx-settings-row-divider"></div>
-                        <div class="sfx-settings-select-row">
-                            <span class="sfx-select-label">Mega/Fetchrr Style</span>
-                            <select id="sfx-select-mega-fetchrr-style">
-                                <option value="tab">New Tab</option>
-                                <option value="popup">Popup Window</option>
-                                <option value="self">Same Page</option>
-                            </select>
-                        </div>
-                        <div class="sfx-settings-row-divider"></div>
-                        <div class="sfx-settings-select-row">
-                            <span class="sfx-select-label">FileDitch Action Style</span>
-                            <select id="sfx-select-fileditch-style">
-                                <option value="popup">Popup Window</option>
-                                <option value="tab">New Tab</option>
                             </select>
                         </div>
                     </div>
@@ -9839,6 +11686,7 @@
             if (e.key === 'Escape' && isTitlePopoverOpen()) { e.preventDefault(); hidePopover(true); }
         });
         document.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
             // Native light-dismiss may close the popup before the title's click arrives.
             pointerToggleTitle = isTitlePopoverOpen() && e.target.closest('.sfx-drama-title') === popoverTrigger ? popoverTrigger : null;
             if (isTitlePopoverOpen() && !popover.contains(e.target) && !e.target.closest('.sfx-drama-title')) hidePopover();
@@ -9928,7 +11776,47 @@
         let tmdbModalEl = null;
         let activeTmdbCopyText = '';
         let currentMediaData = null;
+        let activeSeasonNumber = null;
+        let currentSeasonData = null;
         let mediaRenderGeneration = 0;
+
+        function getRegularSeasons(data) {
+            return (data && Array.isArray(data.seasons))
+                ? data.seasons.filter(s => s && s.season_number > 0)
+                : [];
+        }
+
+        function parseSeasonFromDramaName(rawName) {
+            const stripped = String(rawName || '')
+                .replace(/\(\d{4}\)/g, '')
+                .replace(/\[.*?\]/g, '')
+                .trim();
+            if (!stripped) return { season: null, isRange: false, trailingOnly: false, baseName: '' };
+
+            // Multi-season bundle like "Best Mistake S1-3", "Cafe Midnight S01-S03", "Hope or Dope Season 1-2"
+            const rangeMatch = stripped.match(/^(.*?)\s+(?:s|season\s*)0*(\d+)\s*[-–~]\s*(?:s|season\s*)?0*(\d+)$/i);
+            if (rangeMatch && rangeMatch[1].trim()) {
+                return { season: null, isRange: true, trailingOnly: false, baseName: rangeMatch[1].trim() };
+            }
+
+            // Explicit single season like "Alchemy of Souls S2", "High Kick S03", "Love Cells Season 2"
+            const explicitMatch = stripped.match(/^(.*?)\s+(?:s|season\s*)0*(\d+)$/i);
+            if (explicitMatch && explicitMatch[1].trim()) {
+                const sNum = parseInt(explicitMatch[2], 10);
+                if (sNum > 0 && sNum <= 50) {
+                    return { season: sNum, isRange: false, trailingOnly: false, baseName: explicitMatch[1].trim() };
+                }
+            }
+
+            // Trailing sequel number like "Taxi Driver 2" or "Penthouse 3"
+            const trailingMatch = stripped.match(/^(.*?)\s+0*([2-9]|1\d|20)$/);
+            if (trailingMatch && trailingMatch[1].trim()) {
+                const sNum = parseInt(trailingMatch[2], 10);
+                return { season: sNum, isRange: false, trailingOnly: true, baseName: trailingMatch[1].trim() };
+            }
+
+            return { season: null, isRange: false, trailingOnly: false, baseName: stripped };
+        }
         let mediaNoticeTimer = null;
         let currentPersonData = null;
         const tmdbNavStack = [];
@@ -10030,6 +11918,212 @@
             return ytVideos[0];
         }
 
+        function collectSortedVideos(videos) {
+            if (!Array.isArray(videos) || videos.length === 0) return [];
+            const seen = new Set();
+            const ytVideos = videos.filter(v => {
+                if (!v || v.site !== 'YouTube' || !v.key || seen.has(v.key)) return false;
+                seen.add(v.key);
+                return true;
+            });
+            const rank = (v) => {
+                const t = String(v.type || '').toLowerCase();
+                if (t === 'trailer') return v.official ? 0 : 1;
+                if (t === 'teaser') return v.official ? 2 : 3;
+                if (t === 'clip') return 4;
+                if (t === 'opening credits') return 5;
+                if (t === 'featurette' || t === 'behind the scenes') return 6;
+                return 7;
+            };
+            ytVideos.sort((a, b) => {
+                const diff = rank(a) - rank(b);
+                if (diff !== 0) return diff;
+                const ta = a.published_at ? Date.parse(a.published_at) || 0 : 0;
+                const tb = b.published_at ? Date.parse(b.published_at) || 0 : 0;
+                return tb - ta;
+            });
+            return ytVideos.slice(0, 12);
+        }
+
+        // Dynamic Artwork-Adaptive Color Engine (Apple TV / Apple Music palette)
+        const artworkPaletteCache = new Map();
+        const DEFAULT_ARTWORK_PALETTE = {
+            surface: '#141417',
+            surfaceRgb: '20, 20, 23',
+            elevated: '#1d1d21',
+            dialog: '#202025',
+            glowA: 'rgba(255, 255, 255, 0.06)',
+            glowB: 'rgba(255, 255, 255, 0.03)',
+            accentRgb: '255, 255, 255'
+        };
+
+        function clampNum(v, min, max) {
+            return Math.min(max, Math.max(min, v));
+        }
+
+        function rgbToHsl(r, g, b) {
+            const rn = r / 255, gn = g / 255, bn = b / 255;
+            const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+            const l = (max + min) / 2;
+            let h = 0, s = 0;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                switch (max) {
+                    case rn: h = (gn - bn) / d + (gn < bn ? 6 : 0); break;
+                    case gn: h = (bn - rn) / d + 2; break;
+                    case bn: h = (rn - gn) / d + 4; break;
+                }
+                h /= 6;
+            }
+            return [h * 360, s, l];
+        }
+
+        function hslToRgb(h, s, l) {
+            const hn = (((h % 360) + 360) % 360) / 360;
+            if (s === 0) {
+                const g = Math.round(l * 255);
+                return [g, g, g];
+            }
+            const hue2rgb = (p, q, t) => {
+                let tt = t;
+                if (tt < 0) tt += 1;
+                if (tt > 1) tt -= 1;
+                if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+                if (tt < 1 / 2) return q;
+                if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+                return p;
+            };
+            const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+            const p = 2 * l - q;
+            return [
+                Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+                Math.round(hue2rgb(p, q, hn) * 255),
+                Math.round(hue2rgb(p, q, hn - 1 / 3) * 255)
+            ];
+        }
+
+        function rgbToHex(r, g, b) {
+            return '#' + [r, g, b].map(c => clampNum(Math.round(c), 0, 255).toString(16).padStart(2, '0')).join('');
+        }
+
+        function applyModalPalette(modalWrap, palette) {
+            if (!modalWrap) return;
+            const p = palette || DEFAULT_ARTWORK_PALETTE;
+            modalWrap.style.setProperty('--sfx-view-surface', p.surface);
+            modalWrap.style.setProperty('--sfx-surface-rgb', p.surfaceRgb);
+            modalWrap.style.setProperty('--sfx-surface-elevated', p.elevated);
+            modalWrap.style.setProperty('--sfx-surface-dialog', p.dialog);
+            modalWrap.style.setProperty('--sfx-glow-a', p.glowA);
+            modalWrap.style.setProperty('--sfx-glow-b', p.glowB);
+            modalWrap.style.setProperty('--sfx-accent-rgb', p.accentRgb);
+        }
+
+        function extractArtworkPalette(imageUrl) {
+            if (!imageUrl) return Promise.resolve(DEFAULT_ARTWORK_PALETTE);
+            if (artworkPaletteCache.has(imageUrl)) {
+                return Promise.resolve(artworkPaletteCache.get(imageUrl));
+            }
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = () => {
+                    try {
+                        const size = 28;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                        if (!ctx) {
+                            resolve(DEFAULT_ARTWORK_PALETTE);
+                            return;
+                        }
+                        ctx.drawImage(img, 0, 0, size, size);
+                        const data = ctx.getImageData(0, 0, size, size).data;
+
+                        const buckets = Array.from({ length: 12 }, () => ({ weight: 0, sinSum: 0, cosSum: 0, sSum: 0 }));
+                        let totalPixels = 0;
+                        let satSum = 0;
+
+                        for (let i = 0; i < data.length; i += 4) {
+                            const a = data[i + 3];
+                            if (a < 180) continue;
+                            const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+                            if (l < 0.08 || l > 0.92) continue;
+                            totalPixels++;
+                            satSum += s;
+                            if (s < 0.14) continue;
+                            const bucketIdx = Math.floor(h / 30) % 12;
+                            const weight = s * 1.6 + 0.25;
+                            const rad = (h * Math.PI) / 180;
+                            buckets[bucketIdx].weight += weight;
+                            buckets[bucketIdx].sinSum += Math.sin(rad) * weight;
+                            buckets[bucketIdx].cosSum += Math.cos(rad) * weight;
+                            buckets[bucketIdx].sSum += s * weight;
+                        }
+
+                        const avgSat = totalPixels > 0 ? satSum / totalPixels : 0;
+                        const ranked = buckets
+                            .map((b, idx) => ({ idx, ...b }))
+                            .filter(b => b.weight > 0)
+                            .sort((a, b) => b.weight - a.weight);
+
+                        if (avgSat < 0.12 || ranked.length === 0) {
+                            const mono = {
+                                surface: '#151518',
+                                surfaceRgb: '21, 21, 24',
+                                elevated: '#1e1e23',
+                                dialog: '#222227',
+                                glowA: 'rgba(255, 255, 255, 0.07)',
+                                glowB: 'rgba(255, 255, 255, 0.035)',
+                                accentRgb: '235, 235, 240'
+                            };
+                            artworkPaletteCache.set(imageUrl, mono);
+                            resolve(mono);
+                            return;
+                        }
+
+                        const primary = ranked[0];
+                        const primaryHue = ((Math.atan2(primary.sinSum, primary.cosSum) * 180) / Math.PI + 360) % 360;
+                        const primarySat = primary.sSum / primary.weight;
+
+                        const circularDist = (a, b) => {
+                            const d = Math.abs(a - b);
+                            return Math.min(d, 12 - d);
+                        };
+                        const secondaryBucket = ranked.find(b => circularDist(b.idx, primary.idx) >= 2);
+                        const secondaryHue = secondaryBucket
+                            ? ((Math.atan2(secondaryBucket.sinSum, secondaryBucket.cosSum) * 180) / Math.PI + 360) % 360
+                            : (primaryHue + 32) % 360;
+                        const secondarySat = secondaryBucket ? secondaryBucket.sSum / secondaryBucket.weight : primarySat * 0.9;
+
+                        const surfaceRgbArr = hslToRgb(primaryHue, clampNum(primarySat * 0.55, 0.24, 0.44), 0.105);
+                        const elevatedRgbArr = hslToRgb(primaryHue, clampNum(primarySat * 0.5, 0.20, 0.38), 0.155);
+                        const dialogRgbArr = hslToRgb(primaryHue, clampNum(primarySat * 0.45, 0.18, 0.34), 0.175);
+                        const glowARgbArr = hslToRgb(primaryHue, clampNum(primarySat * 0.95, 0.55, 0.78), 0.42);
+                        const glowBRgbArr = hslToRgb(secondaryHue, clampNum(secondarySat * 0.9, 0.48, 0.72), 0.36);
+                        const accentRgbArr = hslToRgb(primaryHue, clampNum(primarySat * 0.95, 0.58, 0.82), 0.72);
+
+                        const palette = {
+                            surface: rgbToHex(...surfaceRgbArr),
+                            surfaceRgb: surfaceRgbArr.join(', '),
+                            elevated: rgbToHex(...elevatedRgbArr),
+                            dialog: rgbToHex(...dialogRgbArr),
+                            glowA: `rgba(${glowARgbArr.join(', ')}, 0.38)`,
+                            glowB: `rgba(${glowBRgbArr.join(', ')}, 0.26)`,
+                            accentRgb: accentRgbArr.join(', ')
+                        };
+                        artworkPaletteCache.set(imageUrl, palette);
+                        resolve(palette);
+                    } catch (_) {
+                        resolve(DEFAULT_ARTWORK_PALETTE);
+                    }
+                };
+                img.onerror = () => resolve(DEFAULT_ARTWORK_PALETTE);
+                img.src = imageUrl;
+            });
+        }
+
         async function fetchTmdbDetails(dramaName) {
             if (tmdbDataCache.has(dramaName)) {
                 return tmdbDataCache.get(dramaName);
@@ -10088,7 +12182,10 @@
 
             // 3. If no Korean match, try stripping season / sequel suffixes (e.g. "Penthouse S03" -> "Penthouse", "Taxi Driver 2" -> "Taxi Driver")
             if (!best || !isItemKorean(best)) {
-                const stripped = effectiveQuery.replace(/\s+s\d+$/i, '').replace(/\s+season\s+\d+$/i, '').replace(/\s+\d+$/, '').trim();
+                const parsedSeason = parseSeasonFromDramaName(effectiveQuery);
+                const stripped = (parsedSeason.baseName && parsedSeason.baseName !== effectiveQuery)
+                    ? parsedSeason.baseName
+                    : effectiveQuery.replace(/\s+s\d+$/i, '').replace(/\s+season\s+\d+$/i, '').replace(/\s+\d+$/, '').trim();
                 if (stripped && stripped !== effectiveQuery) {
                     let stripUrl = `https://api.themoviedb.org/3/search/tv?query=${encodeURIComponent(stripped)}&include_adult=false`;
                     if (apiKey) stripUrl += `&api_key=${encodeURIComponent(apiKey)}`;
@@ -10197,8 +12294,8 @@
                 headers['Authorization'] = `Bearer ${readToken}`;
             }
 
-            let url = `https://api.themoviedb.org/3/tv/${tvId}/season/${seasonNumber}`;
-            if (apiKey) url += `?api_key=${encodeURIComponent(apiKey)}`;
+            let url = `https://api.themoviedb.org/3/tv/${tvId}/season/${seasonNumber}?append_to_response=credits,images,videos`;
+            if (apiKey) url += `&api_key=${encodeURIComponent(apiKey)}`;
 
             try {
                 const raw = await makeSfxRequest(url, headers);
@@ -10319,7 +12416,7 @@
         function collectDramaDownloadLinks(titleElement) {
             if (!titleElement) return [];
             if (titleElement.closest('#sfx-tmdb-modal-backdrop, #sfx-island-wrap')) return [];
-            const scope = titleElement.closest('tr, li, p') || titleElement.parentElement;
+            const scope = titleElement.closest('tr, li, p, .sfx-completed-drama-item') || titleElement.parentElement;
             if (!scope) return [];
             const links = new Map();
             let context = '';
@@ -10331,6 +12428,7 @@
                     if (/(^|\.)(mydramalist\.com|imdb\.com|themoviedb\.org|youtube\.com|youtu\.be|google\.com)$/.test(host) && host !== 'drive.google.com') return;
                     if (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search) return;
                     if (host === 'rentry.co' && /^\/sin-?0?flix\/?$/.test(url.pathname)) return;
+                    if (isCachedCompletedSubsiteUrl(url.href)) return;
                     const cleanLabel = label.trim().replace(/\s+/g, ' ');
                     const quality = ((context + ' ' + cleanLabel).match(/\b(?:2160p|1080p|720p|540p|480p|360p|4k)\b/gi) || []).pop();
                     const hostName = host === 'buzzheavier.com' ? 'BuzzHeavier' : host === 'mega.nz' ? 'MEGA' : host;
@@ -10364,6 +12462,7 @@
             return [...links.values()];
         }
 
+        let activeDramaListing = null;
         let listingTargetId = 0;
         let listingNavigationId = 0;
         let highlightedListing = null;
@@ -10409,38 +12508,16 @@
             const clickedName = activeDramaElement?.dataset.name || '';
             const matchesClicked = activeDramaElement?.isConnected && [data._cleanName, title].some(name => name && normalizeListingName(name) === normalizeListingName(clickedName));
             const listing = isMovie ? null : matchesClicked ? activeDramaElement : findDramaOnSinFlix(data._cleanName || title);
-            const links = isMovie ? [] : collectDramaDownloadLinks(listing);
-            const sources = modalWrap.querySelector('#sfx-tmdb-dl-sinflix');
-            sources.replaceChildren();
-            sources.style.display = listing ? 'grid' : 'none';
-            if (listing) {
-                if (!listing.id) listing.id = 'sfx-download-listing-' + (++listingTargetId);
-                const anchor = document.createElement('a');
-                anchor.className = 'sfx-download-source';
-                anchor.href = '#' + listing.id;
-                anchor.setAttribute('aria-label', 'View download listing for ' + title);
-                anchor.innerHTML = '<span>View downloads on page</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M6 14l6 6 6-6"/></svg>';
-                anchor.addEventListener('click', e => {
-                    e.preventDefault();
-                    showDramaListing(listing);
-                });
-                sources.appendChild(anchor);
-            }
-            modalWrap.querySelector('.sfx-download-summary').textContent = links.length
-                ? links.length + (links.length === 1 ? ' source listed on this page.' : ' sources listed on this page.')
-                : isMovie ? 'Find this movie on an external download site.' : 'View this drama?s listing or search for a download source.';
-            const message = modalWrap.querySelector('#sfx-tmdb-sinflix-msg');
-            message.textContent = 'No direct download links are listed for this title on the current page. Try the searches below.';
-            message.style.display = links.length || isMovie ? 'none' : 'block';
-            const imdbId = (data.external_ids && data.external_ids.imdb_id) || data.imdb_id;
-            const showSearch = data._mediaType === 'movie' || !links.length;
-            const dramaday = modalWrap.querySelector('#sfx-tmdb-dl-dramaday');
-            const extto = modalWrap.querySelector('#sfx-tmdb-dl-extto');
-            dramaday.href = `https://dramaday.me/?s=${encodeURIComponent(title)}`;
-            extto.href = imdbId ? `https://ext.to/browse/?imdb_id=${encodeURIComponent(imdbId)}` : `https://ext.to/search/?q=${encodeURIComponent(title)}`;
-            dramaday.style.display = extto.style.display = showSearch ? 'inline-flex' : 'none';
-            modalWrap.querySelector('.sfx-download-searches').style.display = showSearch ? 'flex' : 'none';
-            modalWrap.querySelector('#sfx-tmdb-download-section').style.display = 'block';
+            activeDramaListing = listing || null;
+
+            const dlSection = modalWrap.querySelector('#sfx-tmdb-download-section');
+            if (dlSection) dlSection.style.display = 'none';
+
+            const goToPill = modalWrap.querySelector('#sfx-view-downloads-pill');
+            if (goToPill) goToPill.style.display = activeDramaListing ? 'inline-flex' : 'none';
+
+            const goToMenuItem = modalWrap.querySelector('#sfx-view-downloads');
+            if (goToMenuItem) goToMenuItem.style.display = activeDramaListing ? '' : 'none';
         }
 
         async function fetchRottenTomatoesRating(title, year, isTv = true, imdbId = null, extraData = {}) {
@@ -10737,12 +12814,21 @@
             };
         }
 
+        function updateTmdbAllSeasonsBtn() {
+            if (!tmdbModalEl) return;
+            const btn = tmdbModalEl.querySelector('#sfx-tmdb-all-seasons-btn');
+            if (!btn) return;
+            const show = !activeTmdbIsPerson && currentMediaData && activeSeasonNumber !== null && getRegularSeasons(currentMediaData).length > 1;
+            btn.style.display = show ? 'inline-flex' : 'none';
+        }
+
         function updateTmdbBackBtn() {
             if (!tmdbModalEl) return;
             const backBtn = tmdbModalEl.querySelector('#sfx-tmdb-back-btn');
             if (backBtn) {
                 backBtn.style.display = (tmdbNavStack.length > 0 || activeTmdbIsPerson) ? 'inline-flex' : 'none';
             }
+            updateTmdbAllSeasonsBtn();
         }
 
         function stopTmdbMedia() {
@@ -10915,10 +13001,68 @@
             updateTmdbBackBtn();
 
             if (prev.type === 'media') {
-                renderMediaView(prev.data, false);
+                renderMediaView(prev.data, false, {
+                    seasonNumber: prev.seasonNumber ?? null,
+                    seasonData: prev.seasonData ?? null
+                });
             } else if (prev.type === 'person') {
                 renderPersonView(prev.data, false);
             }
+        }
+
+        async function openSeasonView(seriesData, seasonNumber, pushToStack = true) {
+            if (!seriesData || !seasonNumber) return;
+            const modalWrap = createTmdbModal();
+            modalWrap.dataset.loadingView = 'media';
+            stopTmdbMedia();
+
+            if (pushToStack && !activeTmdbIsPerson && currentMediaData) {
+                tmdbNavStack.push({
+                    type: 'media',
+                    data: currentMediaData,
+                    seasonNumber: activeSeasonNumber,
+                    seasonData: currentSeasonData
+                });
+            }
+
+            mediaRenderGeneration++;
+            const loadGeneration = mediaRenderGeneration;
+
+            const loadingEl = modalWrap.querySelector('#sfx-tmdb-loading');
+            const loadingTextEl = modalWrap.querySelector('#sfx-tmdb-loading-text');
+            const contentEl = modalWrap.querySelector('#sfx-tmdb-content');
+            const personViewEl = modalWrap.querySelector('#sfx-tmdb-person-view');
+            const emptyEl = modalWrap.querySelector('#sfx-tmdb-empty');
+
+            if (loadingTextEl) loadingTextEl.textContent = `Loading season ${seasonNumber}\u2026`;
+            modalWrap.classList.add('sfx-loading');
+            loadingEl.style.display = 'flex';
+            contentEl.style.display = 'none';
+            personViewEl.style.display = 'none';
+            emptyEl.style.display = 'none';
+            resetTmdbModalScroll(modalWrap);
+            updateTmdbBackBtn();
+
+            let seasonData = null;
+            try {
+                seasonData = await fetchTmdbSeason(seriesData.id, seasonNumber);
+            } catch (_) {
+                seasonData = null;
+            }
+            if (mediaRenderGeneration !== loadGeneration) return;
+            if (!seasonData) {
+                seasonData = seriesData[`season/${seasonNumber}`]
+                    || getRegularSeasons(seriesData).find(s => s.season_number === seasonNumber)
+                    || null;
+            }
+            renderMediaView(seriesData, false, { seasonNumber, seasonData });
+        }
+
+        function openAllSeasonsView(seriesData, pushToStack = true) {
+            if (!seriesData) return;
+            const modalWrap = createTmdbModal();
+            resetTmdbModalScroll(modalWrap);
+            renderMediaView(seriesData, pushToStack, { seasonNumber: null, seasonData: null });
         }
 
         function resetTmdbModalScroll(modalWrap) {
@@ -10937,7 +13081,12 @@
 
         function resetMediaState(modalWrap) {
             mediaRenderGeneration++;
+            activeSeasonNumber = null;
+            currentSeasonData = null;
             if (!modalWrap) return;
+            const allSeasonsBtn = modalWrap.querySelector('#sfx-tmdb-all-seasons-btn');
+            if (allSeasonsBtn) allSeasonsBtn.style.display = 'none';
+            applyModalPalette(modalWrap, DEFAULT_ARTWORK_PALETTE);
             clearTimeout(mediaNoticeTimer);
             const notice = modalWrap.querySelector('.sfx-view-toast');
             if (notice) notice.textContent = '';
@@ -10956,18 +13105,24 @@
                 heroBg.style.backgroundImage = 'none';
             }
 
-            // Immediately clear poster image
+            // Immediately clear poster image & show shimmer skeleton (never show title text)
+            const posterWrap = modalWrap.querySelector('.sfx-media-poster-wrap');
+            if (posterWrap) {
+                posterWrap.classList.add('sfx-img-skeleton');
+                posterWrap.classList.remove('sfx-img-empty');
+            }
             const posterImg = modalWrap.querySelector('#sfx-media-poster-img');
             if (posterImg) {
                 posterImg.removeAttribute('src');
                 posterImg.style.display = 'none';
+                posterImg.classList.remove('sfx-img-loaded');
             }
 
             // Ensure ambient background is completely cleared & deactivated
             const ambientBg = modalWrap.querySelector('#sfx-tmdb-ambient-bg');
             if (ambientBg) {
                 ambientBg.style.backgroundImage = 'none';
-                ambientBg.classList.remove('sfx-active');
+                ambientBg.classList.remove('sfx-active', 'sfx-poster-fallback-bg');
             }
 
             // Clear sticky header media thumb & hide header bar
@@ -11010,9 +13165,15 @@
             ['#sfx-tmdb-tmdb-card', '#sfx-tmdb-rt-card', '#sfx-tmdb-imdb-card']
                 .forEach(sel => setBadgeVisible(modalWrap.querySelector(sel), false));
 
-            // Clear trailer button
+            // Clear trailer button & Trailers section
             const playTrailerBtn = modalWrap.querySelector('#sfx-play-trailer-btn');
             if (playTrailerBtn) playTrailerBtn.style.display = 'none';
+            const trailersSection = modalWrap.querySelector('#sfx-tmdb-trailers-section');
+            if (trailersSection) trailersSection.style.display = 'none';
+            const trailersList = modalWrap.querySelector('#sfx-tmdb-trailers-list');
+            if (trailersList) trailersList.innerHTML = '';
+            const trailersCount = modalWrap.querySelector('#sfx-trailers-count');
+            if (trailersCount) trailersCount.textContent = '';
 
             // Clear synopsis
             const snippetEl = modalWrap.querySelector('#sfx-media-overview-snippet');
@@ -11061,9 +13222,24 @@
             const recsSection = modalWrap.querySelector('#sfx-tmdb-recommendations-section');
             if (recsSection) recsSection.style.display = 'none';
 
-            // Clear download links & hide cards
+            // Clear download links, hide section & reset active drama listing
+            activeDramaListing = null;
+            const dlSection = modalWrap.querySelector('#sfx-tmdb-download-section');
+            if (dlSection) dlSection.style.display = 'none';
+            const goToPill = modalWrap.querySelector('#sfx-view-downloads-pill');
+            if (goToPill) goToPill.style.display = 'none';
+            const goToMenuItem = modalWrap.querySelector('#sfx-view-downloads');
+            if (goToMenuItem) goToMenuItem.style.display = 'none';
             const dlSinflix = modalWrap.querySelector('#sfx-tmdb-dl-sinflix');
-            if (dlSinflix) dlSinflix.style.display = 'none';
+            if (dlSinflix) {
+                dlSinflix.replaceChildren();
+                dlSinflix.style.display = 'none';
+            }
+            const dlLocateRow = modalWrap.querySelector('#sfx-tmdb-dl-locate-row');
+            if (dlLocateRow) {
+                dlLocateRow.replaceChildren();
+                dlLocateRow.style.display = 'none';
+            }
             const dlDramaday = modalWrap.querySelector('#sfx-tmdb-dl-dramaday');
             if (dlDramaday) {
                 dlDramaday.removeAttribute('href');
@@ -11593,8 +13769,8 @@
                 return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
             };
             let pressedOutside = false;
-            dialog.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
-            dialog.addEventListener('pointerup', e => { if (pressedOutside && outside(e)) dialog.close(); });
+            dialog.addEventListener('pointerdown', e => { pressedOutside = e.button === 0 && outside(e); });
+            dialog.addEventListener('pointerup', e => { if (e.button === 0 && pressedOutside && outside(e)) dialog.close(); });
         }
 
         function createTmdbModal() {
@@ -11608,41 +13784,51 @@
                 <div class="sfx-tmdb-scroll-layer" id="sfx-tmdb-scroll-layer">
                     <div id="sfx-tmdb-modal-card">
                         <div class="sfx-tmdb-ambient-bg" id="sfx-tmdb-ambient-bg"></div>
+                        <div class="sfx-tmdb-ambient-mesh" aria-hidden="true"></div>
                         <div class="sfx-tmdb-ambient-overlay"></div>
+                        <!-- Full-Overlay Centered Apple Loading Spinner -->
+                        <div class="sfx-tmdb-loading" id="sfx-tmdb-loading" role="status" aria-live="polite" style="display: none;">
+                            ${createAppleSpinner(34)}
+                            <span class="sfx-sr-only" id="sfx-tmdb-loading-text">Loading drama details\u2026</span>
+                        </div>
                         <!-- Top Header -->
                         <div class="sfx-tmdb-header">
-                            <div class="sfx-tmdb-title-group">
-                                <button class="sfx-tmdb-back-btn" id="sfx-tmdb-back-btn" title="Go Back" style="display: none;">
-                                    <svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
-                                </button>
-                                <div class="sfx-header-person-thumb" id="sfx-header-person-thumb"></div>
-                                <div class="sfx-header-media-thumb" id="sfx-header-media-thumb"></div>
-                                <h2 class="sfx-tmdb-title" id="sfx-tmdb-title">
-                                    <span class="sfx-tmdb-title-text"></span>
-                                    <span class="sfx-tmdb-year" id="sfx-tmdb-year"></span>
-                                </h2>
-                                <button class="sfx-tmdb-copy-btn" id="sfx-tmdb-copy-btn" title="Copy Name">
-                                    <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-                                </button>
-                            </div>
-                            <div class="sfx-tmdb-header-actions">
-                                <div class="sfx-header-search-capsule" id="sfx-tmdb-search-capsule">
-                                    <button class="sfx-popover-icon-btn" id="sfx-tmdb-google" title="Search Google">
-                                        <svg viewBox="-3 0 262 262" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid"><path d="M255.878 133.451c0-10.734-.871-18.567-2.756-26.69H130.55v48.448h71.947c-1.45 12.04-9.283 30.172-26.69 42.356l-.244 1.622 38.755 30.023 2.685.268c24.659-22.774 38.875-56.282 38.875-96.027" fill="#4285F4"/><path d="M130.55 261.1c35.248 0 64.839-11.605 86.453-31.622l-41.196-31.913c-11.024 7.688-25.82 13.055-45.257 13.055-34.523 0-63.824-22.773-74.269-54.25l-1.531.13-40.298 31.187-.527 1.465C35.393 231.798 79.49 261.1 130.55 261.1" fill="#34A853"/><path d="M56.281 156.37c-2.756-8.123-4.351-16.827-4.351-25.82 0-8.994 1.595-17.697 4.206-25.82l-.073-1.73L15.26 71.312l-1.335.635C5.077 89.644 0 109.517 0 130.55s5.077 40.905 13.925 58.602l42.356-32.782" fill="#FBBC05"/><path d="M130.55 50.479c24.514 0 41.05 10.589 50.479 19.438l36.844-35.974C195.245 12.91 165.798 0 130.55 0 79.49 0 35.393 29.301 13.925 71.947l42.211 32.783c10.59-31.477 39.891-54.251 74.414-54.251" fill="#EB4335"/></svg>
+                            <div class="sfx-tmdb-header-bar">
+                                <div class="sfx-tmdb-title-group">
+                                    <div class="sfx-header-person-thumb" id="sfx-header-person-thumb"></div>
+                                    <div class="sfx-header-media-thumb" id="sfx-header-media-thumb"></div>
+                                    <h2 class="sfx-tmdb-title" id="sfx-tmdb-title" title="Click to copy title">
+                                        <span class="sfx-tmdb-title-text"></span>
+                                        <span class="sfx-tmdb-year" id="sfx-tmdb-year"></span>
+                                    </h2>
+                                </div>
+                                <div class="sfx-tmdb-header-actions">
+                                    <button class="sfx-view-control sfx-tmdb-back-btn" id="sfx-tmdb-back-btn" type="button" title="Go Back" aria-label="Go back" style="display: none;">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
                                     </button>
-                                    <button class="sfx-popover-icon-btn" id="sfx-tmdb-mdl" title="Search MyDramaList">
-                                        <svg viewBox="0 0 48 48" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M38.5 5.5h-29a4 4 0 0 0-4 4v29a4 4 0 0 0 4 4h29a4 4 0 0 0 4-4v-29a4 4 0 0 0-4-4"/><path fill="none" d="M9.5 29.591V18.396l5.604 11.208l5.604-11.191v11.191m2.382 0V18.396h2.521a4.903 4.903 0 0 1 4.903 4.904v1.4a4.903 4.903 0 0 1-4.903 4.904zm9.806-11.208v11.208H38.5"/></svg>
+                                    <button class="sfx-view-control sfx-all-seasons-btn" id="sfx-tmdb-all-seasons-btn" type="button" title="All Seasons" aria-label="View all seasons" style="display: none;">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5 12 21l9-4.5"/></svg>
+                                        <span>All Seasons</span>
+                                    </button>
+                                    <div class="sfx-header-search-capsule" id="sfx-tmdb-search-capsule">
+                                        <button class="sfx-popover-icon-btn" id="sfx-tmdb-google" title="Search Google">
+                                            <svg viewBox="-3 0 262 262" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid"><path d="M255.878 133.451c0-10.734-.871-18.567-2.756-26.69H130.55v48.448h71.947c-1.45 12.04-9.283 30.172-26.69 42.356l-.244 1.622 38.755 30.023 2.685.268c24.659-22.774 38.875-56.282 38.875-96.027" fill="#4285F4"/><path d="M130.55 261.1c35.248 0 64.839-11.605 86.453-31.622l-41.196-31.913c-11.024 7.688-25.82 13.055-45.257 13.055-34.523 0-63.824-22.773-74.269-54.25l-1.531.13-40.298 31.187-.527 1.465C35.393 231.798 79.49 261.1 130.55 261.1" fill="#34A853"/><path d="M56.281 156.37c-2.756-8.123-4.351-16.827-4.351-25.82 0-8.994 1.595-17.697 4.206-25.82l-.073-1.73L15.26 71.312l-1.335.635C5.077 89.644 0 109.517 0 130.55s5.077 40.905 13.925 58.602l42.356-32.782" fill="#FBBC05"/><path d="M130.55 50.479c24.514 0 41.05 10.589 50.479 19.438l36.844-35.974C195.245 12.91 165.798 0 130.55 0 79.49 0 35.393 29.301 13.925 71.947l42.211 32.783c10.59-31.477 39.891-54.251 74.414-54.251" fill="#EB4335"/></svg>
+                                        </button>
+                                        <button class="sfx-popover-icon-btn" id="sfx-tmdb-mdl" title="Search MyDramaList">
+                                            <svg viewBox="0 0 48 48" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path fill="none" d="M38.5 5.5h-29a4 4 0 0 0-4 4v29a4 4 0 0 0 4 4h29a4 4 0 0 0 4-4v-29a4 4 0 0 0-4-4"/><path fill="none" d="M9.5 29.591V18.396l5.604 11.208l5.604-11.191v11.191m2.382 0V18.396h2.521a4.903 4.903 0 0 1 4.903 4.904v1.4a4.903 4.903 0 0 1-4.903 4.904zm9.806-11.208v11.208H38.5"/></svg>
+                                        </button>
+                                    </div>
+                                    <button class="sfx-view-control sfx-view-more" id="sfx-view-more" type="button" popovertarget="sfx-view-menu" title="More options" aria-label="More options" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+                                        <div class="sfx-view-menu" id="sfx-view-menu" popover="auto" role="group" aria-label="More options">
+                                            <button id="sfx-view-copy-title" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></svg>Copy Title</button>
+                                            <button id="sfx-view-downloads" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 19h18M3 12h12m-4-4 4 4-4 4"/></svg>Show on Page</button>
+                                            <div role="separator"></div>
+                                            <button id="sfx-view-settings" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>Settings…</button>
+                                        </div>
+                                    <button class="sfx-tmdb-close-btn" id="sfx-tmdb-close" type="button" title="Close" aria-label="Close drama details">
+                                        <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                                     </button>
                                 </div>
-                                <button class="sfx-view-control sfx-view-more" id="sfx-view-more" type="button" popovertarget="sfx-view-menu" title="More options" aria-label="More options" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
-                                    <div class="sfx-view-menu" id="sfx-view-menu" popover="auto" aria-label="Drama actions">
-                                        <button id="sfx-view-copy-title" type="button">Copy title</button>
-                                        <button id="sfx-view-downloads" type="button">View downloads</button>
-                                        <button id="sfx-view-settings" type="button">Open Settings</button>
-                                    </div>
-                                <button class="sfx-tmdb-close-btn" id="sfx-tmdb-close" type="button" title="Close" aria-label="Close drama details" autofocus>
-                                    <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-                                </button>
                             </div>
                             <div class="sfx-view-toast" role="status" aria-live="polite"></div>
                         </div>
@@ -11652,23 +13838,6 @@
                         <!-- Scroll Body -->
                         <div class="sfx-tmdb-scroll-body">
 
-                            <!-- Loading layout for media and actor profiles. -->
-                            <div class="sfx-tmdb-loading" id="sfx-tmdb-loading" role="status" aria-live="polite">
-                                <div class="sfx-load-layout" aria-hidden="true">
-                                    <div class="sfx-load-block sfx-load-poster"></div>
-                                    <div class="sfx-load-info">
-                                        <i class="sfx-load-block sfx-load-title"></i>
-                                        <i class="sfx-load-block sfx-load-line sfx-load-meta"></i>
-                                        <div class="sfx-load-chips"><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
-                                        <div class="sfx-load-ratings"><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
-                                    </div>
-                                    <div class="sfx-load-actions"><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
-                                    <div class="sfx-load-overview"><i class="sfx-load-block sfx-load-heading"></i><i class="sfx-load-block sfx-load-line"></i><i class="sfx-load-block sfx-load-line"></i><i class="sfx-load-block sfx-load-line"></i></div>
-                                    <div class="sfx-load-cast"><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i><i class="sfx-load-block"></i></div>
-                                </div>
-                                <p class="sfx-load-status" id="sfx-tmdb-loading-text">Loading drama details?</p>
-                            </div>
-
                             <!-- Media Content Area -->
                             <div class="sfx-tmdb-content" id="sfx-tmdb-content" style="display: none;">
                                 <!-- 1. Media Hero Backdrop Card -->
@@ -11676,9 +13845,9 @@
                                     <div class="sfx-media-hero-bg" id="sfx-media-hero-bg"></div>
                                     <div class="sfx-media-hero-overlay"></div>
                                     <div class="sfx-media-hero-body">
-                                        <div class="sfx-media-poster-wrap">
-                                            <div class="sfx-media-poster-fallback" aria-hidden="true"></div>
-                                            <img class="sfx-media-poster-img" id="sfx-media-poster-img" src="" alt="" />
+                                        <div class="sfx-media-poster-wrap sfx-img-skeleton">
+                                            <div class="sfx-media-poster-fallback" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M3 9h4M17 9h4M3 15h4M17 15h4M7 12h10"/></svg></div>
+                                            <img class="sfx-media-poster-img sfx-lazy-img" id="sfx-media-poster-img" src="" alt="" />
                                         </div>
                                         <div class="sfx-media-details">
                                             <div class="sfx-media-title-row">
@@ -11763,6 +13932,7 @@
                                                 <button class="sfx-view-action" id="sfx-view-google" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>Google</button>
                                                 <button class="sfx-view-action" id="sfx-view-mdl" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 18 6M7 6h11v11"/></svg>MyDramaList</button>
                                                 <button class="sfx-view-action" id="sfx-view-copy" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 7 3-3a5 5 0 0 1 7 7l-4 4a5 5 0 0 1-7 0m5 2-3 3a5 5 0 0 1-7-7l4-4a5 5 0 0 1 7 0"/></svg><span>Copy MDL link</span></button>
+                                                <button class="sfx-view-action" id="sfx-view-downloads-pill" type="button" style="display: none;"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>Go to drama</button>
                                             </div>
                                             <div class="sfx-media-tagline" id="sfx-media-tagline" style="display: none;"></div>
 
@@ -11777,6 +13947,17 @@
 
                                             <div class="sfx-media-crew" id="sfx-media-crew"></div>
                                         </div>
+                                    </div>
+                                </div>
+
+                                <!-- Trailers & Videos Section -->
+                                <div class="sfx-tmdb-section" id="sfx-tmdb-trailers-section" style="display: none;">
+                                    <div class="sfx-tmdb-section-header">
+                                        <span class="sfx-tmdb-section-title" id="sfx-trailers-heading">Trailers</span>
+                                        <span class="sfx-trailers-section-count" id="sfx-trailers-count"></span>
+                                    </div>
+                                    <div class="sfx-tmdb-trailers-scroll-container">
+                                        <div class="sfx-tmdb-trailers-list" id="sfx-tmdb-trailers-list"></div>
                                     </div>
                                 </div>
 
@@ -11835,6 +14016,7 @@
                                     <div class="sfx-tmdb-section-header"><span class="sfx-tmdb-section-title">Downloads</span></div>
                                     <p class="sfx-download-summary"></p>
                                     <div class="sfx-download-sources" id="sfx-tmdb-dl-sinflix"></div>
+                                    <div class="sfx-download-locate-row" id="sfx-tmdb-dl-locate-row" style="display:none"></div>
                                     <p id="sfx-tmdb-sinflix-msg" role="status" style="display:none"></p>
                                     <div class="sfx-download-searches">
                                         <a class="sfx-view-action" id="sfx-tmdb-dl-dramaday" target="_blank" rel="noopener noreferrer">Search Dramaday</a>
@@ -11926,7 +14108,7 @@
                 <!-- Apple TV+ Style Person Biography Pop-up Modal -->
                 <dialog class="sfx-text-dialog" id="sfx-tmdb-bio-modal" closedby="any" aria-labelledby="sfx-tmdb-bio-title">
                     <div class="sfx-text-card">
-                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-bio-close" type="button" title="Close biography" aria-label="Close biography" autofocus>
+                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-bio-close" type="button" title="Close biography" aria-label="Close biography">
                             <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                         </button>
                         <h3 class="sfx-tmdb-bio-title" id="sfx-tmdb-bio-title"></h3>
@@ -11947,7 +14129,7 @@
                 <!-- Media Overview Pop-up Modal -->
                 <dialog class="sfx-text-dialog" id="sfx-tmdb-synopsis-modal" closedby="any" aria-labelledby="sfx-tmdb-synopsis-title">
                     <div class="sfx-text-card">
-                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-synopsis-close" type="button" title="Close overview" aria-label="Close overview" autofocus>
+                        <button class="sfx-tmdb-bio-close" id="sfx-tmdb-synopsis-close" type="button" title="Close overview" aria-label="Close overview">
                             <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                         </button>
                         <h3 class="sfx-tmdb-bio-title" id="sfx-tmdb-synopsis-title"></h3>
@@ -11959,7 +14141,7 @@
                 <dialog class="sfx-media-dialog sfx-episode-dialog" id="sfx-tmdb-episode-modal" closedby="any" aria-labelledby="sfx-ep-modal-title">
                     <div class="sfx-episode-detail">
                         <div class="sfx-ep-modal-banner" id="sfx-ep-modal-banner">
-                            <button class="sfx-media-close" id="sfx-ep-modal-close" type="button" title="Close episode" aria-label="Close episode" autofocus>
+                            <button class="sfx-media-close" id="sfx-ep-modal-close" type="button" title="Close episode" aria-label="Close episode">
                                 <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                             </button>
                             <img class="sfx-ep-modal-banner-img" id="sfx-ep-modal-banner-img" src="" alt="Episode Still" />
@@ -11984,7 +14166,7 @@
                     <div class="sfx-image-toolbar">
                         <h3 id="sfx-image-dialog-title">Images</h3>
                         <span class="sfx-image-counter" id="sfx-img-modal-counter" aria-live="polite"></span>
-                        <button class="sfx-media-close" id="sfx-img-modal-close" type="button" title="Close image" aria-label="Close image" autofocus>
+                        <button class="sfx-media-close" id="sfx-img-modal-close" type="button" title="Close image" aria-label="Close image">
                             <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                         </button>
                     </div>
@@ -12027,11 +14209,29 @@
                     if (open) positionMenu();
                 });
                 document.addEventListener('pointerdown', e => {
-                    if (!menu.contains(e.target) && !moreButton.contains(e.target)) closeMediaMenu();
+                    if (e.button === 0 && !menu.contains(e.target) && !moreButton.contains(e.target)) closeMediaMenu();
                 });
             }
+            const navigateMenu = e => {
+                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+                e.preventDefault();
+                if (!isMediaMenuOpen()) moreButton.click();
+                const items = [...menu.querySelectorAll('button')].filter(item => item.getClientRects().length);
+                const current = items.indexOf(document.activeElement);
+                const last = items.length - 1;
+                let index = e.key === 'End' ? last : 0;
+                if (e.key === 'ArrowUp') index = current <= 0 ? last : current - 1;
+                if (e.key === 'ArrowDown') index = current === last ? 0 : current + 1;
+                items[index]?.focus({ preventScroll: true });
+            };
+            moreButton.addEventListener('keydown', navigateMenu);
+            menu.addEventListener('keydown', navigateMenu);
             menu.addEventListener('click', e => { if (e.target.closest('button')) closeMediaMenu(); });
-            modalWrap.querySelector('#sfx-tmdb-scroll-layer').addEventListener('scroll', closeMediaMenu, { passive: true });
+            const scrollLayer = modalWrap.querySelector('#sfx-tmdb-scroll-layer');
+            scrollLayer.addEventListener('scroll', () => {
+                closeMediaMenu();
+                modalWrap.classList.toggle('sfx-header-scrolled', scrollLayer.scrollTop > 150);
+            }, { passive: true });
             window.addEventListener('resize', closeMediaMenu, { passive: true });
             for (const dialog of modalWrap.querySelectorAll('.sfx-text-dialog, .sfx-media-dialog')) {
                 enableDialogLightDismiss(dialog);
@@ -12041,21 +14241,49 @@
             modalWrap.querySelector('#sfx-view-google').addEventListener('click', () => modalWrap.querySelector('#sfx-hero-google-btn').click());
             modalWrap.querySelector('#sfx-view-mdl').addEventListener('click', () => modalWrap.querySelector('#sfx-hero-mdl-visit').click());
             modalWrap.querySelector('#sfx-view-copy').addEventListener('click', () => modalWrap.querySelector('#sfx-hero-mdl-copy').click());
+            const copyActiveTmdbTitle = () => {
+                const textToCopy = activeTmdbCopyText || activeDramaName;
+                if (!textToCopy) return;
+                if (typeof GM_setClipboard !== 'undefined') {
+                    GM_setClipboard(textToCopy);
+                } else {
+                    navigator.clipboard?.writeText(textToCopy).catch(() => {});
+                }
+                showMediaNotice('Copied to clipboard', 'success');
+            };
+
             modalWrap.querySelector('#sfx-view-copy-title').addEventListener('click', () => {
-                modalWrap.querySelector('#sfx-tmdb-copy-btn').click();
+                copyActiveTmdbTitle();
                 closeMediaMenu();
-                showMediaNotice('Title copied', 'success');
             });
             modalWrap.querySelector('#sfx-view-downloads').addEventListener('click', () => {
                 closeMediaMenu();
-                if (activeTmdbIsPerson) goBackTmdb();
-                modalWrap.querySelector('#sfx-tmdb-download-section').scrollIntoView({ block: 'start' });
+                if (activeDramaListing) showDramaListing(activeDramaListing);
             });
+            modalWrap.querySelector('#sfx-view-downloads-pill').addEventListener('click', () => {
+                if (activeDramaListing) showDramaListing(activeDramaListing);
+            });
+            const headerTitleClickEl = modalWrap.querySelector('#sfx-tmdb-title');
+            if (headerTitleClickEl) {
+                headerTitleClickEl.addEventListener('click', (e) => {
+                    if (window.getSelection()?.toString()) return;
+                    e.stopPropagation();
+                    copyActiveTmdbTitle();
+                });
+            }
+            const heroTitleClickEl = modalWrap.querySelector('#sfx-media-hero-title');
+            if (heroTitleClickEl) {
+                heroTitleClickEl.addEventListener('click', (e) => {
+                    if (window.getSelection()?.toString()) return;
+                    e.stopPropagation();
+                    copyActiveTmdbTitle();
+                });
+            }
             modalWrap.querySelector('#sfx-view-settings').addEventListener('click', () => modalWrap.querySelector('#sfx-tmdb-modal-settings-btn').click());
             const trailerAction = modalWrap.querySelector('#sfx-play-trailer-btn');
             trailerAction.classList.add('sfx-view-action', 'sfx-view-play');
             trailerAction.setAttribute('aria-label', 'Play trailer');
-            trailerAction.querySelector('span').hidden = true;
+            trailerAction.querySelector('span').hidden = false;
             modalWrap.querySelector('.sfx-view-actions').prepend(trailerAction);
 
             // Native modality handles focus and inertness. Cancel first dismisses any child viewer.
@@ -12075,6 +14303,13 @@
                 e.stopPropagation();
                 goBackTmdb();
             });
+            const allSeasonsBtn = modalWrap.querySelector('#sfx-tmdb-all-seasons-btn');
+            if (allSeasonsBtn) {
+                allSeasonsBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (currentMediaData) openAllSeasonsView(currentMediaData, true);
+                });
+            }
 
             const closeBtn = modalWrap.querySelector('#sfx-tmdb-close');
             closeBtn.addEventListener('click', (e) => {
@@ -12085,13 +14320,14 @@
             // Horizontal mouse wheel scrolling for galleries and horizontal credit lists
             // Only convert deltaY to horizontal scroll if Shift is pressed so normal vertical page scroll is NEVER trapped
             const galleryScroll = modalWrap.querySelector('#sfx-tmdb-gallery');
+            const trailersScroll = modalWrap.querySelector('.sfx-tmdb-trailers-scroll-container');
             const castScroll = modalWrap.querySelector('.sfx-tmdb-cast-scroll-container');
             const seasonsScroll = modalWrap.querySelector('.sfx-tmdb-seasons-scroll-container');
             const episodesScroll = modalWrap.querySelector('.sfx-tmdb-episodes-scroll-container');
             const recsScroll = modalWrap.querySelector('.sfx-tmdb-recs-scroll-container');
             const personTvScroll = modalWrap.querySelector('#sfx-person-tv-container');
             const personMoviesScroll = modalWrap.querySelector('#sfx-person-movies-container');
-            [galleryScroll, castScroll, seasonsScroll, episodesScroll, recsScroll, personTvScroll, personMoviesScroll].forEach(container => {
+            [galleryScroll, trailersScroll, castScroll, seasonsScroll, episodesScroll, recsScroll, personTvScroll, personMoviesScroll].forEach(container => {
                 if (!container) return;
                 container.addEventListener('wheel', (e) => {
                     if (e.shiftKey && e.deltaY !== 0) {
@@ -12101,24 +14337,7 @@
                 }, { passive: false });
             });
 
-            // Copy button
-            const copyBtn = modalWrap.querySelector('#sfx-tmdb-copy-btn');
-            copyBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const textToCopy = activeTmdbCopyText || activeDramaName;
-                if (typeof GM_setClipboard !== 'undefined') {
-                    GM_setClipboard(textToCopy);
-                } else {
-                    navigator.clipboard.writeText(textToCopy);
-                }
-                const orig = copyBtn.innerHTML;
-                copyBtn.innerHTML = `<svg viewBox="0 0 24 24"><path fill="#30d158" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`;
-                copyBtn.title = 'Copied!';
-                setTimeout(() => {
-                    copyBtn.innerHTML = orig;
-                    copyBtn.title = 'Copy Name';
-                }, 800);
-            });
+            // Title click copies name (replaces removed copy icon button)
 
             // Modal Open Settings button (shown when credentials are not configured)
             const modalSettingsBtn = modalWrap.querySelector('#sfx-tmdb-modal-settings-btn');
@@ -12564,7 +14783,7 @@
 
             // Push current media onto navigation stack if leaving media view
             if (!activeTmdbIsPerson && currentMediaData) {
-                tmdbNavStack.push({ type: 'media', data: currentMediaData });
+                tmdbNavStack.push({ type: 'media', data: currentMediaData, seasonNumber: activeSeasonNumber, seasonData: currentSeasonData });
             }
 
             const titleTextEl = modalWrap.querySelector('.sfx-tmdb-title-text');
@@ -12608,6 +14827,38 @@
             }
         }
 
+        function attachSkeletonImage(imgEl, wrapEl) {
+            if (!imgEl) return;
+            const host = wrapEl || imgEl.parentElement;
+            imgEl.classList.add('sfx-lazy-img');
+            const finish = (ok) => {
+                if (host) {
+                    host.classList.remove('sfx-img-skeleton');
+                    if (!ok) host.classList.add('sfx-img-empty');
+                }
+                if (ok) {
+                    imgEl.classList.add('sfx-img-loaded');
+                }
+            };
+            if (imgEl.complete) {
+                finish(imgEl.naturalWidth > 0);
+                return;
+            }
+            if (host) {
+                host.classList.add('sfx-img-skeleton');
+                host.classList.remove('sfx-img-empty');
+            }
+            imgEl.addEventListener('load', () => finish(true), { once: true });
+            imgEl.addEventListener('error', () => finish(false), { once: true });
+        }
+
+        function bindSkeletonImages(container, selector = 'img') {
+            if (!container) return;
+            container.querySelectorAll(selector).forEach(img => {
+                attachSkeletonImage(img, img.parentElement);
+            });
+        }
+
         function renderPersonView(personData, pushToStack = false) {
             const modalWrap = createTmdbModal();
             stopTmdbMedia();
@@ -12615,7 +14866,7 @@
 
             if (pushToStack) {
                 if (!activeTmdbIsPerson && currentMediaData) {
-                    tmdbNavStack.push({ type: 'media', data: currentMediaData });
+                    tmdbNavStack.push({ type: 'media', data: currentMediaData, seasonNumber: activeSeasonNumber, seasonData: currentSeasonData });
                 } else if (activeTmdbIsPerson && currentPersonData) {
                     tmdbNavStack.push({ type: 'person', data: currentPersonData });
                 }
@@ -12627,13 +14878,22 @@
             modalWrap.classList.remove('sfx-header-scrolled', 'sfx-loading');
             updateTmdbBackBtn();
 
-            // Set ambient background artwork from profile photo with full blur
+            // Set dynamic artwork-adaptive palette & ambient hero from profile photo
+            applyModalPalette(modalWrap, DEFAULT_ARTWORK_PALETTE);
             const ambientBg = modalWrap.querySelector('#sfx-tmdb-ambient-bg');
             if (ambientBg) {
+                ambientBg.classList.remove('sfx-poster-fallback-bg');
                 if (personData.profile_path) {
+                    const personPaletteKey = personData;
                     ambientBg.style.backgroundImage = `url("https://image.tmdb.org/t/p/w780${personData.profile_path}")`;
-                    ambientBg.classList.add('sfx-active');
+                    ambientBg.classList.add('sfx-active', 'sfx-poster-fallback-bg');
+                    extractArtworkPalette(`https://image.tmdb.org/t/p/w185${personData.profile_path}`).then(palette => {
+                        if (activeTmdbIsPerson && currentPersonData === personPaletteKey) {
+                            applyModalPalette(modalWrap, palette);
+                        }
+                    });
                 } else {
+                    ambientBg.style.backgroundImage = 'none';
                     ambientBg.classList.remove('sfx-active');
                 }
             }
@@ -12665,7 +14925,7 @@
             emptyEl.style.display = 'none';
             personViewEl.style.display = 'flex';
 
-            // Eagerly load the actual portrait inside a circular clipping surface.
+            // Eagerly load the actual portrait inside a circular clipping surface with shimmer skeleton.
             const photoWrap = modalWrap.querySelector('#sfx-person-photo-wrap');
             photoWrap.replaceChildren();
             photoWrap.setAttribute('role', 'img');
@@ -12674,17 +14934,30 @@
             avatarFallback.className = 'sfx-person-avatar-fallback';
             avatarFallback.setAttribute('aria-hidden', 'true');
             avatarFallback.textContent = getInitials(personData.name);
-            photoWrap.appendChild(avatarFallback);
             if (personData.profile_path) {
+                avatarFallback.style.opacity = '0';
+                photoWrap.classList.add('sfx-img-skeleton');
+                photoWrap.appendChild(avatarFallback);
                 const portrait = new Image();
-                portrait.className = 'sfx-person-photo';
+                portrait.className = 'sfx-person-photo sfx-lazy-img';
                 portrait.alt = '';
                 portrait.setAttribute('aria-hidden', 'true');
                 portrait.decoding = 'async';
                 portrait.loading = 'eager';
-                portrait.onerror = () => portrait.remove();
+                portrait.onload = () => {
+                    photoWrap.classList.remove('sfx-img-skeleton');
+                    portrait.classList.add('sfx-img-loaded');
+                };
+                portrait.onerror = () => {
+                    photoWrap.classList.remove('sfx-img-skeleton');
+                    avatarFallback.style.opacity = '1';
+                    portrait.remove();
+                };
                 portrait.src = `https://image.tmdb.org/t/p/h632${personData.profile_path}`;
                 photoWrap.appendChild(portrait);
+            } else {
+                photoWrap.classList.remove('sfx-img-skeleton');
+                photoWrap.appendChild(avatarFallback);
             }
 
             // Name
@@ -12786,7 +15059,7 @@
                         <div class="sfx-credit-card" data-media-id="${c.id}" data-media-type="${c.media_type || 'tv'}" title="${escapeHtml(title)}">
                             <div class="sfx-credit-poster-wrap">
                                 ${posterUrl
-                                    ? `<img class="sfx-credit-poster" src="${posterUrl}" alt="${escapeHtml(title)}" loading="lazy" />`
+                                    ? `<img class="sfx-credit-poster" src="${posterUrl}" alt="" loading="lazy" />`
                                     : `<div class="sfx-credit-poster" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.06);color:rgba(255,255,255,0.4);font-size:32px;">🎬</div>`
                                 }
                                 ${year ? `<span class="sfx-credit-year-badge">${year}</span>` : ''}
@@ -12796,6 +15069,7 @@
                         </div>
                     `;
                 }).join('');
+                bindSkeletonImages(containerEl, '.sfx-credit-poster');
 
                 // Click event on cards
                 containerEl.querySelectorAll('.sfx-credit-card').forEach(card => {
@@ -12844,7 +15118,7 @@
             if (activeTmdbIsPerson && currentPersonData) {
                 tmdbNavStack.push({ type: 'person', data: currentPersonData });
             } else if (!activeTmdbIsPerson && currentMediaData) {
-                tmdbNavStack.push({ type: 'media', data: currentMediaData });
+                tmdbNavStack.push({ type: 'media', data: currentMediaData, seasonNumber: activeSeasonNumber, seasonData: currentSeasonData });
             }
 
             resetTmdbModalScroll(modalWrap);
@@ -12873,7 +15147,7 @@
                     emptyEl.style.display = 'flex';
                     return;
                 }
-                renderMediaView(mediaData, false);
+                renderMediaView(mediaData, false, { seasonNumber: null, seasonData: null });
             } catch (err) {
                 if (mediaRenderGeneration !== loadGeneration) return;
                 console.error('TMDB load media error:', err);
@@ -12883,32 +15157,76 @@
             }
         }
 
-        function renderMediaView(data, pushToStack = false) {
+        function renderMediaView(data, pushToStack = false, viewOptions = {}) {
             const modalWrap = createTmdbModal();
             stopTmdbMedia();
-            resetMediaState(modalWrap);
 
             if (pushToStack) {
                 if (activeTmdbIsPerson && currentPersonData) {
                     tmdbNavStack.push({ type: 'person', data: currentPersonData });
                 } else if (!activeTmdbIsPerson && currentMediaData) {
-                    tmdbNavStack.push({ type: 'media', data: currentMediaData });
+                    tmdbNavStack.push({
+                        type: 'media',
+                        data: currentMediaData,
+                        seasonNumber: activeSeasonNumber,
+                        seasonData: currentSeasonData
+                    });
                 }
             }
+
+            resetMediaState(modalWrap);
 
             activeTmdbIsPerson = false;
             currentMediaData = data;
             const renderGeneration = mediaRenderGeneration;
             const isCurrent = () => mediaRenderGeneration === renderGeneration &&
                 !activeTmdbIsPerson && currentMediaData === data;
-            modalWrap.classList.remove('sfx-actor-mode', 'sfx-header-scrolled');
-            updateTmdbBackBtn();
 
-            const title = data.name || data.title || activeDramaName;
-            const releaseDate = data.first_air_date || data.release_date || '';
-            const year = releaseDate ? releaseDate.slice(0, 4) : (data._searchedYear || '');
             const isMovie = data._mediaType === 'movie';
             const isTv = !isMovie;
+            const regularSeasons = isTv ? getRegularSeasons(data) : [];
+            const requestedSeason = (viewOptions && viewOptions.seasonNumber != null) ? Number(viewOptions.seasonNumber) : null;
+            const matchedSeasonSummary = (isTv && requestedSeason != null && regularSeasons.length > 1)
+                ? regularSeasons.find(s => s.season_number === requestedSeason) || null
+                : null;
+            activeSeasonNumber = matchedSeasonSummary ? matchedSeasonSummary.season_number : null;
+            currentSeasonData = activeSeasonNumber !== null
+                ? (viewOptions.seasonData || data[`season/${activeSeasonNumber}`] || null)
+                : null;
+
+            const baseTitle = data.name || data.title || activeDramaName;
+            const seasonLabel = activeSeasonNumber !== null
+                ? (currentSeasonData?.name || matchedSeasonSummary?.name || `Season ${activeSeasonNumber}`)
+                : '';
+            const title = (activeSeasonNumber !== null && seasonLabel)
+                ? (seasonLabel.toLowerCase().startsWith(baseTitle.toLowerCase()) ? seasonLabel : `${baseTitle} - ${seasonLabel}`)
+                : baseTitle;
+            const releaseDate = activeSeasonNumber !== null
+                ? (currentSeasonData?.air_date || matchedSeasonSummary?.air_date || data.first_air_date || '')
+                : (data.first_air_date || data.release_date || '');
+            const year = releaseDate ? releaseDate.slice(0, 4) : (data._searchedYear || '');
+            const effectivePosterPath = activeSeasonNumber !== null
+                ? (currentSeasonData?.poster_path || matchedSeasonSummary?.poster_path || data.poster_path)
+                : data.poster_path;
+            const effectiveEpisodeCount = activeSeasonNumber !== null
+                ? ((Array.isArray(currentSeasonData?.episodes) && currentSeasonData.episodes.length) || matchedSeasonSummary?.episode_count || null)
+                : (data.number_of_episodes || null);
+            const effectiveVoteAvg = activeSeasonNumber !== null
+                ? ((Number.isFinite(currentSeasonData?.vote_average) && currentSeasonData.vote_average > 0)
+                    ? currentSeasonData.vote_average
+                    : ((Number.isFinite(matchedSeasonSummary?.vote_average) && matchedSeasonSummary.vote_average > 0)
+                        ? matchedSeasonSummary.vote_average
+                        : data.vote_average))
+                : data.vote_average;
+            const effectiveVideos = (activeSeasonNumber !== null && Array.isArray(currentSeasonData?.videos?.results) && currentSeasonData.videos.results.length > 0)
+                ? currentSeasonData.videos.results
+                : (data.videos && data.videos.results);
+            const effectiveCast = (activeSeasonNumber !== null && Array.isArray(currentSeasonData?.credits?.cast) && currentSeasonData.credits.cast.length > 0)
+                ? currentSeasonData.credits.cast
+                : ((data.credits && data.credits.cast) ? data.credits.cast : []);
+
+            modalWrap.classList.remove('sfx-actor-mode', 'sfx-header-scrolled');
+            updateTmdbBackBtn();
 
             // Top Sticky Header Elements
             const titleTextEl = modalWrap.querySelector('.sfx-tmdb-title-text');
@@ -12916,7 +15234,7 @@
             const headerMediaThumb = modalWrap.querySelector('#sfx-header-media-thumb');
 
             titleTextEl.textContent = title;
-            titleTextEl.title = title;
+            titleTextEl.title = 'Click to copy title';
             if (year) {
                 yearEl.textContent = `(${year})`;
                 activeTmdbCopyText = `${title} (${year})`;
@@ -12927,9 +15245,9 @@
 
             if (headerMediaThumb) {
                 headerMediaThumb.innerHTML = '';
-                if (data.poster_path) {
+                if (effectivePosterPath) {
                     const thumbImg = new Image();
-                    const thumbUrl = `https://image.tmdb.org/t/p/w92${data.poster_path}`;
+                    const thumbUrl = `https://image.tmdb.org/t/p/w92${effectivePosterPath}`;
                     thumbImg.onload = () => {
                         if (isCurrent()) {
                             headerMediaThumb.innerHTML = `<img src="${thumbUrl}" alt="${escapeHtml(title)}" />`;
@@ -12953,11 +15271,11 @@
             contentEl.style.display = 'flex';
             if (sinflixMsg) sinflixMsg.style.display = 'none';
 
-            // A restrained artwork tint stays behind the top of the popup.
+            // Dynamic artwork-adaptive palette & full-bleed Apple TV hero canvas
             const ambientBg = modalWrap.querySelector('#sfx-tmdb-ambient-bg');
             if (ambientBg) {
                 ambientBg.style.backgroundImage = 'none';
-                ambientBg.classList.remove('sfx-active');
+                ambientBg.classList.remove('sfx-active', 'sfx-poster-fallback-bg');
             }
 
             // 1. Hero Card Backdrop Artwork & Poster (preloaded so previous drama's image never flashes)
@@ -12965,6 +15283,17 @@
             if (heroCard) heroCard.style.backgroundImage = 'none';
             const heroBg = modalWrap.querySelector('#sfx-media-hero-bg');
             const backdropPath = data.backdrop_path || (data.images && data.images.backdrops && data.images.backdrops[0] && data.images.backdrops[0].file_path);
+
+            // Extract dominant artwork palette from poster (or backdrop fallback) for Apple Music / TV color adaptation
+            const paletteSource = effectivePosterPath
+                ? `https://image.tmdb.org/t/p/w185${effectivePosterPath}`
+                : (backdropPath ? `https://image.tmdb.org/t/p/w300${backdropPath}` : '');
+            if (paletteSource) {
+                extractArtworkPalette(paletteSource).then(palette => {
+                    if (isCurrent()) applyModalPalette(modalWrap, palette);
+                });
+            }
+
             if (heroBg) {
                 heroBg.style.backgroundImage = 'none';
                 if (backdropPath) {
@@ -12975,11 +15304,22 @@
                             heroBg.style.backgroundImage = `url("${bgUrl}")`;
                             if (ambientBg) {
                                 ambientBg.style.backgroundImage = `url("${bgUrl}")`;
+                                ambientBg.classList.remove('sfx-poster-fallback-bg');
                                 ambientBg.classList.add('sfx-active');
                             }
                         }
                     };
                     bgPreload.src = bgUrl;
+                } else if (effectivePosterPath && ambientBg) {
+                    const fallbackUrl = `https://image.tmdb.org/t/p/w780${effectivePosterPath}`;
+                    const fbPreload = new Image();
+                    fbPreload.onload = () => {
+                        if (isCurrent()) {
+                            ambientBg.style.backgroundImage = `url("${fallbackUrl}")`;
+                            ambientBg.classList.add('sfx-active', 'sfx-poster-fallback-bg');
+                        }
+                    };
+                    fbPreload.src = fallbackUrl;
                 }
             } else if (heroCard) {
                 if (backdropPath) {
@@ -12994,32 +15334,47 @@
                 }
             }
 
+            const posterWrapEl = modalWrap.querySelector('.sfx-media-poster-wrap');
             const posterImg = modalWrap.querySelector('#sfx-media-poster-img');
+            if (posterWrapEl) {
+                posterWrapEl.classList.remove('sfx-img-empty');
+                posterWrapEl.classList.toggle('sfx-img-skeleton', Boolean(effectivePosterPath));
+                if (!effectivePosterPath) posterWrapEl.classList.add('sfx-img-empty');
+            }
             if (posterImg) {
                 posterImg.removeAttribute('src');
+                posterImg.alt = '';
                 posterImg.style.display = 'none';
-                if (data.poster_path) {
-                    const posterUrl = `https://image.tmdb.org/t/p/w500${data.poster_path}`;
+                posterImg.classList.remove('sfx-img-loaded');
+                if (effectivePosterPath) {
+                    const posterUrl = `https://image.tmdb.org/t/p/w500${effectivePosterPath}`;
                     const pPreload = new Image();
                     pPreload.onload = () => {
                         if (isCurrent()) {
                             posterImg.src = posterUrl;
-                            posterImg.alt = title;
                             posterImg.style.display = 'block';
+                            if (posterWrapEl) {
+                                posterWrapEl.classList.remove('sfx-img-skeleton', 'sfx-img-empty');
+                            }
+                            requestAnimationFrame(() => posterImg.classList.add('sfx-img-loaded'));
+                        }
+                    };
+                    pPreload.onerror = () => {
+                        if (isCurrent() && posterWrapEl) {
+                            posterWrapEl.classList.remove('sfx-img-skeleton');
+                            posterWrapEl.classList.add('sfx-img-empty');
                         }
                     };
                     pPreload.src = posterUrl;
                 }
             }
 
-            modalWrap.querySelector('.sfx-media-poster-fallback').textContent = title;
-
             // Hero Title & Year
             const heroTitleEl = modalWrap.querySelector('#sfx-media-hero-title');
             const heroYearEl = modalWrap.querySelector('#sfx-media-hero-year');
             if (heroTitleEl) {
                 heroTitleEl.textContent = title;
-                heroTitleEl.title = title;
+                heroTitleEl.title = 'Click to copy title';
             }
             if (heroYearEl) {
                 heroYearEl.textContent = year;
@@ -13029,8 +15384,11 @@
             const metaLineEl = modalWrap.querySelector('#sfx-media-meta-line');
             if (metaLineEl) {
                 const metaParts = [];
-                if (data.number_of_episodes) {
-                    metaParts.push(`${data.number_of_episodes} eps`);
+                if (activeSeasonNumber !== null && seasonLabel) {
+                    metaParts.push(seasonLabel);
+                }
+                if (effectiveEpisodeCount) {
+                    metaParts.push(`${effectiveEpisodeCount} eps`);
                 } else if (data.runtime) {
                     const hrs = Math.floor(data.runtime / 60);
                     const mins = data.runtime % 60;
@@ -13049,13 +15407,15 @@
             const userScoreVal = modalWrap.querySelector('#sfx-user-score-val');
             const tmdbCard = modalWrap.querySelector('#sfx-tmdb-tmdb-card');
             if (tmdbCard) {
-                tmdbCard.href = `https://www.themoviedb.org/${data._mediaType || 'tv'}/${data.id}`;
+                tmdbCard.href = activeSeasonNumber !== null
+                    ? `https://www.themoviedb.org/tv/${data.id}/season/${activeSeasonNumber}`
+                    : `https://www.themoviedb.org/${data._mediaType || 'tv'}/${data.id}`;
             }
-            const hasTmdbScore = Number.isFinite(data.vote_average) && data.vote_average > 0 &&
-                data.vote_average <= 10 && data.vote_count !== 0;
+            const hasTmdbScore = Number.isFinite(effectiveVoteAvg) && effectiveVoteAvg > 0 &&
+                effectiveVoteAvg <= 10 && data.vote_count !== 0;
             setBadgeVisible(tmdbCard, hasTmdbScore);
             if (hasTmdbScore) {
-                const scorePercent = Math.round(data.vote_average * 10);
+                const scorePercent = Math.round(effectiveVoteAvg * 10);
                 if (userScoreVal) {
                     userScoreVal.innerHTML = `${scorePercent}<span class="sfx-score-pct">%</span>`;
                 }
@@ -13071,8 +15431,9 @@
                 }
             }
 
-            // 3. Play Trailer Button (opens Trailer Popup Modal) & MDL Prefetch
-            const trailer = findBestTrailer(data.videos && data.videos.results);
+            // 3. Play Trailer Button (opens Trailer Popup Modal), Trailers & Videos Shelf, & MDL Prefetch
+            const sortedVideos = collectSortedVideos(effectiveVideos);
+            const trailer = findBestTrailer(effectiveVideos);
             const playTrailerBtn = modalWrap.querySelector('#sfx-play-trailer-btn');
             if (playTrailerBtn) {
                 if (trailer && trailer.key) {
@@ -13083,6 +15444,59 @@
                     };
                 } else {
                     playTrailerBtn.style.display = 'none';
+                }
+            }
+
+            const trailersSection = modalWrap.querySelector('#sfx-tmdb-trailers-section');
+            const trailersHeading = modalWrap.querySelector('#sfx-trailers-heading');
+            const trailersCount = modalWrap.querySelector('#sfx-trailers-count');
+            const trailersList = modalWrap.querySelector('#sfx-tmdb-trailers-list');
+            if (trailersSection && trailersList) {
+                if (sortedVideos.length > 0) {
+                    const allTrailers = sortedVideos.every(v => String(v.type || '').toLowerCase() === 'trailer');
+                    if (trailersHeading) trailersHeading.textContent = allTrailers ? 'Trailers' : 'Trailers & Videos';
+                    if (trailersCount) trailersCount.textContent = `(${sortedVideos.length})`;
+                    trailersList.innerHTML = sortedVideos.map(v => {
+                        const vKey = encodeURIComponent(v.key);
+                        const vTitle = v.name || `${title} ${v.type || 'Trailer'}`;
+                        const vType = v.type || 'Video';
+                        const pubYear = v.published_at ? String(v.published_at).slice(0, 4) : '';
+                        const metaParts = [v.official ? 'Official' : null, vType, pubYear || null].filter(Boolean);
+                        return `
+                            <div class="sfx-trailer-card" role="button" tabindex="0" data-video-key="${escapeHtml(v.key)}" data-video-title="${escapeHtml(vTitle)}" title="${escapeHtml(vTitle)}">
+                                <div class="sfx-trailer-thumb-wrap">
+                                    <img class="sfx-trailer-thumb" src="https://i.ytimg.com/vi/${vKey}/hqdefault.jpg" alt="" loading="lazy" />
+                                    <span class="sfx-trailer-type-pill">${escapeHtml(vType)}</span>
+                                    <span class="sfx-trailer-play-badge" aria-hidden="true">
+                                        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                                    </span>
+                                </div>
+                                <div class="sfx-trailer-info">
+                                    <span class="sfx-trailer-title">${escapeHtml(vTitle)}</span>
+                                    <span class="sfx-trailer-meta">${escapeHtml(metaParts.join(' · '))}</span>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                    bindSkeletonImages(trailersList, '.sfx-trailer-thumb');
+                    trailersList.querySelectorAll('.sfx-trailer-thumb').forEach(img => {
+                        img.addEventListener('error', function onThumbErr() {
+                            img.removeEventListener('error', onThumbErr);
+                            if (img.src.includes('/hqdefault.jpg')) {
+                                img.src = img.src.replace('/hqdefault.jpg', '/mqdefault.jpg');
+                            }
+                        });
+                    });
+                    trailersList.querySelectorAll('.sfx-trailer-card').forEach(card => {
+                        card.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            openTmdbTrailerModal(card.getAttribute('data-video-key'), card.getAttribute('data-video-title'));
+                        });
+                    });
+                    trailersSection.style.display = 'block';
+                } else {
+                    trailersList.innerHTML = '';
+                    trailersSection.style.display = 'none';
                 }
             }
 
@@ -13135,7 +15549,9 @@
             // 5. Overview & Full Synopsis Popup Modal
             const snippetEl = modalWrap.querySelector('#sfx-media-overview-snippet');
             const moreBtn = modalWrap.querySelector('#sfx-media-overview-more');
-            const overviewText = data.overview ? data.overview.trim() : 'No overview available for this title.';
+            const overviewText = (activeSeasonNumber !== null
+                ? ((currentSeasonData?.overview || matchedSeasonSummary?.overview || data.overview || '').trim())
+                : (data.overview ? data.overview.trim() : '')) || 'No overview available for this title.';
             modalWrap.querySelector('.sfx-overview-full').textContent = overviewText;
             const OVERVIEW_LIMIT = 240;
 
@@ -13185,14 +15601,25 @@
                 crewEl.style.display = crewHtml ? 'flex' : 'none';
             }
 
-            // Full-window metadata uses real values only; the compact view ends after cast.
+            // Full-window metadata uses real values only; keep all existing fields plus original title, networks, seasons.
             const detailRows = [];
+            const originalTitle = data.original_name || data.original_title || '';
+            if (originalTitle && originalTitle !== title) detailRows.push(['Original title', originalTitle]);
             const directors = ((data.credits && data.credits.crew) || []).filter(c => c.job === 'Director').map(c => c.name);
             const creators = (data.created_by || []).map(c => c.name);
             if (directors.length) detailRows.push(['Director', directors.join(', ')]);
             else if (creators.length) detailRows.push(['Creator', creators.join(', ')]);
             if (data.genres && data.genres.length) detailRows.push(['Genres', data.genres.map(g => g.name).join(', ')]);
-            if (data.number_of_episodes) detailRows.push(['Episodes', String(data.number_of_episodes)]);
+            if (Array.isArray(data.networks) && data.networks.length) {
+                const netNames = data.networks.map(n => n && n.name).filter(Boolean);
+                if (netNames.length) detailRows.push(['Network', netNames.join(', ')]);
+            }
+            if (activeSeasonNumber !== null && seasonLabel) {
+                detailRows.push(['Season', seasonLabel]);
+            } else if (data.number_of_seasons) {
+                detailRows.push(['Seasons', String(data.number_of_seasons)]);
+            }
+            if (effectiveEpisodeCount) detailRows.push(['Episodes', String(effectiveEpisodeCount)]);
             if (data.runtime) detailRows.push(['Runtime', `${data.runtime} min`]);
             if (data.status) detailRows.push(['Status', data.status]);
             if (releaseDate) detailRows.push([isMovie ? 'Released' : 'First aired', releaseDate]);
@@ -13203,7 +15630,7 @@
             // 7. Cast & Crew, with rounded portraits and initials when no photo is available.
             const castSection = modalWrap.querySelector('#sfx-tmdb-cast-section');
             const castListEl = modalWrap.querySelector('#sfx-tmdb-cast-list');
-            const cast = (data.credits && data.credits.cast) ? data.credits.cast : [];
+            const cast = effectiveCast;
             if (cast.length > 0) {
                 const topCast = cast.slice(0, 18);
                 castListEl.innerHTML = topCast.map(c => {
@@ -13211,7 +15638,7 @@
                     const initials = getInitials(c.name);
                     const initialsBg = getInitialsBg(c.name);
                     const avatarTag = photoUrl
-                        ? `<img class="sfx-tmdb-cast-photo" src="${photoUrl}" alt="${escapeHtml(c.name)}" loading="lazy" />`
+                        ? `<img class="sfx-tmdb-cast-photo" src="${photoUrl}" alt="" loading="lazy" />`
                         : `<div class="sfx-tmdb-cast-photo" style="background: ${initialsBg};">${initials}</div>`;
                     return `
                         <div class="sfx-tmdb-cast-item" role="button" tabindex="0" data-person-id="${c.id}" data-person-name="${escapeHtml(c.name)}" title="${escapeHtml(c.name)} as ${escapeHtml(c.character || 'Cast')}">
@@ -13221,6 +15648,18 @@
                         </div>
                     `;
                 }).join('');
+                castListEl.querySelectorAll('img.sfx-tmdb-cast-photo').forEach(img => {
+                    img.classList.add('sfx-lazy-img');
+                    if (img.complete && img.naturalWidth > 0) img.classList.add('sfx-img-loaded');
+                    else {
+                        img.classList.add('sfx-img-skeleton');
+                        img.addEventListener('load', () => {
+                            img.classList.remove('sfx-img-skeleton');
+                            img.classList.add('sfx-img-loaded');
+                        }, { once: true });
+                        img.addEventListener('error', () => img.classList.remove('sfx-img-skeleton'), { once: true });
+                    }
+                });
 
                 castListEl.querySelectorAll('.sfx-tmdb-cast-item').forEach(item => {
                     item.addEventListener('click', (e) => {
@@ -13240,34 +15679,35 @@
             const seasonsSection = modalWrap.querySelector('#sfx-tmdb-seasons-section');
             const seasonsListEl = modalWrap.querySelector('#sfx-tmdb-seasons-list');
             const seasonsCountEl = modalWrap.querySelector('#sfx-season-count');
-            const regularSeasons = (data.seasons && Array.isArray(data.seasons))
-                ? data.seasons.filter(s => s && s.season_number > 0)
-                : [];
 
             if (isTv && regularSeasons.length > 1) {
                 if (seasonsCountEl) seasonsCountEl.textContent = `(${regularSeasons.length} Seasons)`;
                 seasonsListEl.innerHTML = regularSeasons.map(s => {
+                    const isCurrentSeason = activeSeasonNumber !== null && s.season_number === activeSeasonNumber;
                     const posterUrl = s.poster_path ? `https://image.tmdb.org/t/p/w342${s.poster_path}` : (data.poster_path ? `https://image.tmdb.org/t/p/w342${data.poster_path}` : '');
                     const seasonYear = s.air_date ? s.air_date.slice(0, 4) : '';
                     const epText = s.episode_count ? `${s.episode_count} eps` : '';
                     const metaStr = [seasonYear, epText].filter(Boolean).join(' · ');
                     const posterInner = posterUrl
-                        ? `<img class="sfx-season-poster" src="${posterUrl}" alt="${escapeHtml(s.name || `Season ${s.season_number}`)}" loading="lazy" />`
+                        ? `<img class="sfx-season-poster" src="${posterUrl}" alt="" loading="lazy" />`
                         : `<div class="sfx-season-poster-fallback">📺</div>`;
                     const badge = (typeof s.vote_average === 'number' && s.vote_average > 0)
                         ? `<div class="sfx-season-badge">★ ${s.vote_average.toFixed(1)}</div>`
                         : '';
+                    const currentBadge = isCurrentSeason ? `<div class="sfx-season-current-badge">Viewing</div>` : '';
                     return `
-                        <div class="sfx-season-card" data-season-num="${s.season_number}" title="${escapeHtml(s.name || `Season ${s.season_number}`)}${s.overview ? `\n\n${escapeHtml(s.overview)}` : ''}">
+                        <div class="sfx-season-card${isCurrentSeason ? ' sfx-season-current' : ''}" role="button" tabindex="0" data-season-num="${s.season_number}" title="${escapeHtml(s.name || `Season ${s.season_number}`)}${s.overview ? `\n\n${escapeHtml(s.overview)}` : ''}">
                             <div class="sfx-season-poster-wrap">
                                 ${posterInner}
                                 ${badge}
+                                ${currentBadge}
                             </div>
                             <span class="sfx-season-title">${escapeHtml(s.name || `Season ${s.season_number}`)}</span>
                             <span class="sfx-season-meta">${escapeHtml(metaStr)}</span>
                         </div>
                     `;
                 }).join('');
+                bindSkeletonImages(seasonsListEl, '.sfx-season-poster');
                 seasonsSection.style.display = 'block';
             } else {
                 if (seasonsSection) seasonsSection.style.display = 'none';
@@ -13300,8 +15740,9 @@
 
             if (imagesToShow.length > 0) {
                 galleryEl.innerHTML = imagesToShow.map((imgItem, idx) => `
-                    <button class="sfx-gallery-button" data-img-idx="${idx}" type="button" aria-label="View image ${idx + 1} of ${escapeHtml(title)}" aria-haspopup="dialog"><img src="${imgItem.url}" alt="${escapeHtml(title)}, image ${idx + 1}" loading="lazy" /></button>
+                    <button class="sfx-gallery-button" data-img-idx="${idx}" type="button" aria-label="View image ${idx + 1} of ${escapeHtml(title)}" aria-haspopup="dialog"><img src="${imgItem.url}" alt="" loading="lazy" /></button>
                 `).join('');
+                bindSkeletonImages(galleryEl, 'img');
 
                 galleryEl.querySelectorAll('.sfx-gallery-button').forEach(imgEl => {
                     imgEl.addEventListener('click', (e) => {
@@ -13323,17 +15764,20 @@
             const episodesSelectorEl = modalWrap.querySelector('#sfx-episodes-season-selector');
 
             if (isTv && regularSeasons.length > 0) {
-                let currentEpSeasonNum = regularSeasons[0].season_number;
+                let currentEpSeasonNum = activeSeasonNumber !== null ? activeSeasonNumber : regularSeasons[0].season_number;
                 const cachedSeasonEpisodes = {};
 
-                // If primary season was pre-appended in data['season/1'] etc, pre-cache it
+                // Pre-cache active season episodes if already fetched
+                if (activeSeasonNumber !== null && Array.isArray(currentSeasonData?.episodes)) {
+                    cachedSeasonEpisodes[activeSeasonNumber] = currentSeasonData.episodes;
+                }
                 const primarySeasonKey = `season/${currentEpSeasonNum}`;
-                if (data[primarySeasonKey] && data[primarySeasonKey].episodes) {
+                if (!cachedSeasonEpisodes[currentEpSeasonNum] && data[primarySeasonKey] && data[primarySeasonKey].episodes) {
                     cachedSeasonEpisodes[currentEpSeasonNum] = data[primarySeasonKey].episodes;
                 }
 
-                // Render Season Selector if > 1 regular season
-                if (regularSeasons.length > 1) {
+                // Render Season Selector only in All Seasons view when > 1 regular season
+                if (activeSeasonNumber === null && regularSeasons.length > 1) {
                     episodesSelectorEl.innerHTML = regularSeasons.map(s => `
                         <button class="sfx-season-pill ${s.season_number === currentEpSeasonNum ? 'sfx-active' : ''}" data-season-num="${s.season_number}">
                             ${escapeHtml(s.name || `Season ${s.season_number}`)}
@@ -13362,7 +15806,7 @@
                 async function loadAndRenderEpisodes(seasonNum) {
                     let epList = cachedSeasonEpisodes[seasonNum];
                     if (!epList) {
-                        episodesListEl.innerHTML = '<div class="sfx-episodes-loading">Loading episodes...</div>';
+                        episodesListEl.innerHTML = `<div class="sfx-episodes-loading">${createAppleSpinner(18)}<span>Loading episodes\u2026</span></div>`;
                         try {
                             const seasonData = await fetchTmdbSeason(data.id, seasonNum);
                             if (seasonData && seasonData.episodes) {
@@ -13404,7 +15848,7 @@
                         const epOverview = ep.overview ? escapeHtml(ep.overview) : 'No description available for this episode.';
 
                         const stillInner = stillUrl
-                            ? `<img class="sfx-ep-still" src="${stillUrl}" alt="${escapeHtml(epName)}" loading="lazy" />`
+                            ? `<img class="sfx-ep-still" src="${stillUrl}" alt="" loading="lazy" />`
                             : `<div class="sfx-ep-still-fallback"><span>EP ${epNum}</span></div>`;
 
                         return `
@@ -13423,6 +15867,7 @@
                             </div>
                         `;
                     }).join('');
+                    bindSkeletonImages(episodesListEl, '.sfx-ep-still');
 
                     episodesListEl.querySelectorAll('.sfx-episode-card').forEach(card => {
                         card.addEventListener('click', (e) => {
@@ -13437,22 +15882,19 @@
                 loadAndRenderEpisodes(currentEpSeasonNum);
                 episodesSection.style.display = 'block';
 
-                // Wire season cards in Seasons section to switch season & scroll to Episode Guide
+                // Wire season cards in Seasons section to open that season cleanly at the top (never jumping to Images)
                 modalWrap.querySelectorAll('.sfx-season-card').forEach(sCard => {
                     sCard.style.cursor = 'pointer';
-                    sCard.addEventListener('click', async (e) => {
+                    sCard.addEventListener('click', (e) => {
                         e.stopPropagation();
                         const targetSeason = parseInt(sCard.getAttribute('data-season-num'), 10);
-                        if (targetSeason) {
-                            currentEpSeasonNum = targetSeason;
-                            if (episodesSelectorEl) {
-                                episodesSelectorEl.querySelectorAll('.sfx-season-pill').forEach(p => {
-                                    p.classList.toggle('sfx-active', parseInt(p.getAttribute('data-season-num'), 10) === currentEpSeasonNum);
-                                });
-                            }
-                            await loadAndRenderEpisodes(targetSeason);
-                            episodesSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        if (!targetSeason) return;
+                        if (targetSeason === activeSeasonNumber) {
+                            const scrollLayer = modalWrap.querySelector('#sfx-tmdb-scroll-layer');
+                            if (scrollLayer) scrollLayer.scrollTo({ top: 0, behavior: 'smooth' });
+                            return;
                         }
+                        openSeasonView(data, targetSeason, true);
                     });
                 });
             } else {
@@ -13499,7 +15941,7 @@
                     return `
                         <div class="sfx-rec-card" data-rec-id="${r.id}" data-media-type="${recMediaType}" title="${escapeHtml(recTitle)}${recYear ? ` (${recYear})` : ''}">
                             <div class="sfx-rec-poster-wrap">
-                                <img class="sfx-rec-poster" src="${posterUrl}" alt="${escapeHtml(recTitle)}" loading="lazy" />
+                                <img class="sfx-rec-poster" src="${posterUrl}" alt="" loading="lazy" />
                                 <div class="sfx-rec-lang-badge">${langLabel}</div>
                                 ${scoreBadge}
                             </div>
@@ -13508,6 +15950,7 @@
                         </div>
                     `;
                 }).join('');
+                bindSkeletonImages(recsListEl, '.sfx-rec-poster');
 
                 recsListEl.querySelectorAll('.sfx-rec-card').forEach(card => {
                     card.addEventListener('click', (e) => {
@@ -13659,6 +16102,7 @@
             }
 
             try {
+                const seasonInfo = parseSeasonFromDramaName(dramaName);
                 const data = await fetchTmdbDetails(dramaName);
                 if (mediaRenderGeneration !== loadGeneration) return;
                 if (!data) {
@@ -13668,7 +16112,33 @@
                     return;
                 }
 
-                renderMediaView(data, false);
+                const regularSeasons = data._mediaType === 'tv' ? getRegularSeasons(data) : [];
+                if (regularSeasons.length > 1 && !seasonInfo.isRange) {
+                    let targetSeason = regularSeasons[0].season_number;
+                    if (seasonInfo.season != null) {
+                        const baseSeriesName = String(data.name || data.title || '').trim();
+                        const titleEndsWithNum = seasonInfo.trailingOnly && new RegExp(`\\s+0*${seasonInfo.season}$`).test(baseSeriesName);
+                        if (!titleEndsWithNum) {
+                            const matched = regularSeasons.find(s => s.season_number === seasonInfo.season);
+                            if (matched) targetSeason = matched.season_number;
+                        }
+                    }
+                    let seasonData = null;
+                    try {
+                        seasonData = await fetchTmdbSeason(data.id, targetSeason);
+                    } catch (_) {
+                        seasonData = null;
+                    }
+                    if (mediaRenderGeneration !== loadGeneration) return;
+                    if (!seasonData) {
+                        seasonData = data[`season/${targetSeason}`]
+                            || regularSeasons.find(s => s.season_number === targetSeason)
+                            || null;
+                    }
+                    renderMediaView(data, false, { seasonNumber: targetSeason, seasonData });
+                } else {
+                    renderMediaView(data, false, { seasonNumber: null, seasonData: null });
+                }
 
             } catch (err) {
                 if (mediaRenderGeneration !== loadGeneration) return;
@@ -13680,7 +16150,7 @@
         }
 
         document.addEventListener('keydown', (e) => {
-            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sfx-drama-title, .sfx-tmdb-cast-item, .sfx-episode-card')) {
+            if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sfx-drama-title, .sfx-tmdb-cast-item, .sfx-episode-card, .sfx-trailer-card, .sfx-season-card')) {
                 e.preventDefault();
                 e.target.click();
             }

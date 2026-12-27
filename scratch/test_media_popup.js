@@ -78,6 +78,12 @@ ${marker}`);
             };
         });
         await page.addScriptTag({ content: script });
+        assert(await page.evaluate(() => {
+            document.addEventListener('contextmenu', e => e.preventDefault(), { capture: true, once: true });
+            return document.querySelector('#directory-link').dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+            );
+        }), 'Site handlers cannot cancel the native link menu');
         const dialog = page.locator('#sfx-tmdb-modal-backdrop');
         const open = async () => {
             await page.locator('#source-title').click();
@@ -86,9 +92,52 @@ ${marker}`);
         const screenshotDir = path.join(os.tmpdir(), 'sfx-media-redesign');
         fs.mkdirSync(screenshotDir, { recursive: true });
         const settings = page.locator('#sfx-settings-dialog');
-        const launcher = page.locator('#sfx-corner-launcher');
+        const actions = page.locator('#sfx-view-menu');
+        async function checkActions() {
+            await page.locator('#sfx-view-more').click();
+            await page.waitForFunction(() => document.querySelector('#sfx-view-menu').matches(':popover-open'));
+            await actions.screenshot({ path: path.join(screenshotDir, 'actions.png') });
+            await page.keyboard.press('ArrowDown');
+            assert(await page.locator('#sfx-view-copy-title').evaluate(el => el === document.activeElement));
+            await page.keyboard.press('ArrowUp');
+            assert(await page.locator('#sfx-view-settings').evaluate(el => el === document.activeElement));
+            const popupBounds = await dialog.boundingBox();
+            await page.mouse.click(popupBounds.x + 12, popupBounds.y + 100);
+            assert(!(await actions.evaluate(el => el.matches(':popover-open'))), 'Clicking the popup background dismisses the action popover');
+            assert(await dialog.evaluate(el => el.open), 'Dismissing actions keeps the main popup open');
+            await page.locator('#sfx-view-more').click();
+            await page.keyboard.press('Escape');
+            assert(!(await actions.evaluate(el => el.matches(':popover-open'))));
+            assert(await dialog.evaluate(el => el.open));
+        }
+
+        if (process.argv.includes('--actions')) {
+            await open();
+            await checkActions();
+            await page.locator('#sfx-view-more').click();
+            await page.locator('#sfx-view-copy-title').click();
+            assert(await page.evaluate(() => copied.length > 0));
+            await page.locator('#sfx-view-more').click();
+            await page.locator('#sfx-view-downloads').click();
+            await page.locator('#source-title.sfx-listing-highlight').waitFor({ timeout: 5000 });
+            await open();
+            await page.evaluate(() => {
+                const data = mockDetails();
+                data.seasons = [{ season_number: 1 }, { season_number: 2 }];
+                mediaBrowserTest.renderMediaView(data, false, { seasonNumber: 1 });
+            });
+            assert.match(await page.locator('#sfx-tmdb-title').textContent(), / - Season 1/);
+            await page.locator('#sfx-view-more').click();
+            await page.locator('#sfx-view-settings').click();
+            assert(await settings.evaluate(el => el.open));
+            assert.deepEqual(errors, []);
+            console.log('PASS: native context menu, drama actions and season title');
+            return;
+        }
+
+        const launcher = page.locator('#sfx-corner-actions');
         const cornerBounds = await launcher.boundingBox();
-        assert(cornerBounds.y < 70 && cornerBounds.x > 1300, 'The dot is in the top-right corner');
+        assert(cornerBounds.y > 900 && cornerBounds.x > 1100, 'The dock is in the bottom-right corner');
         for (const id of ['intro-link', 'script-link', 'directory-link', 'project-raw-link']) {
             assert.equal(await page.locator('#' + id).textContent(), await page.locator('#' + id).getAttribute('href'), 'Informational and side-project links keep their original labels');
         }
@@ -124,7 +173,7 @@ ${marker}`);
         await page.evaluate(() => scrollTo(0, 0));
         await page.mouse.move(5, 5);
         assert(!(await page.locator('#sfx-island-default-view').isVisible()), 'The old search bar stays hidden');
-        assert(!(await page.locator('#sfx-island-settings').isVisible()), 'Only the dot is visible at rest');
+        assert(await page.locator('#sfx-dock-search-btn').isVisible(), 'Search is available in the dock at rest');
         assert.equal(await page.locator('#raw-buzz').textContent(), 'buzzheavier');
         assert.equal(await page.locator('#raw-xgd').textContent(), 'x.gd');
         assert.equal(await page.locator('#raw-0g').textContent(), '0g.gg');
@@ -139,6 +188,13 @@ ${marker}`);
         assert(await settings.evaluate(el => el.matches(':modal')));
         assert(await page.locator('[data-settings-panel="general"]').isVisible());
         await page.screenshot({ path: path.join(screenshotDir, 'settings-general.png') });
+        await page.locator('[data-settings-page="about"]').click();
+        assert(await page.locator('.sfx-settings-about a').isVisible());
+        const search = page.locator('#sfx-settings-search-input');
+        await search.fill('Page & navigation');
+        assert(await page.locator('[data-settings-panel="general"]').isVisible());
+        await search.fill('');
+        assert(await page.locator('.sfx-settings-about a').isVisible());
         await page.locator('[data-settings-page="links"]').click();
         const compactToggle = page.locator('#sfx-toggle-compact-download-links');
         assert(await compactToggle.isChecked(), 'Compact host labels are enabled by default');
@@ -157,7 +213,6 @@ ${marker}`);
         await page.keyboard.press('Escape');
         assert(!(await settings.evaluate(el => el.open)));
         assert.equal(await page.evaluate(() => values['sfx-tmdb-api-key']), 'fixture-updated', 'Closing settings persists credentials');
-        await launcher.click();
         await page.locator('#sfx-island-chat').click();
         assert.equal(await page.evaluate(() => opened.at(-1).url), 'https://my.cbox.ws/sin-flix');
         await page.locator('#sfx-island-settings').click();
@@ -173,11 +228,19 @@ ${marker}`);
         await page.setViewportSize({ width: 1440, height: 1080 });
         await page.mouse.click(5, 5);
         await page.waitForFunction(() => !document.querySelector('#sfx-settings-dialog').open);
+        if (process.argv.includes('--settings')) {
+            assert.deepEqual(errors, []);
+            console.log('PASS: project notes, dock, settings, search, credential saving and mobile layout');
+            return;
+        }
         await page.mouse.move(5, 5);
         await page.locator('#raw-buzz').click();
         assert.equal(await page.evaluate(() => opened.at(-1).url), 'https://buzzheavier.com/label-fixture');
         assert((await page.evaluate(() => opened.at(-1).features)).includes('popup=yes'), 'Existing links honor the saved popup choice');
-        await page.evaluate(() => { values['sfx-download-link-style'] = 'tab'; });
+        await page.locator('#sfx-island-settings').click();
+        await page.locator('[data-settings-page="links"]').click();
+        await page.locator('#sfx-select-download-style').selectOption('tab');
+        await page.keyboard.press('Escape');
         await page.locator('#named-source').click();
         assert.equal(await page.evaluate(() => opened.at(-1).url), 'https://x.gd/private-fixture');
         assert.equal(await page.evaluate(() => opened.at(-1).features), 'noopener,noreferrer');
@@ -236,17 +299,7 @@ ${marker}`);
         assert.equal(await page.locator('.sfx-view-toast').textContent(), 'MyDramaList link copied');
         assert.equal(await dialog.evaluate(el => getComputedStyle(el, '::backdrop').backdropFilter), 'none', 'Main popup backdrop stays clear');
         assert.equal(await page.locator('#sfx-tmdb-ambient-bg').evaluate(el => getComputedStyle(el).filter), 'none', 'Artwork does not blur the popup');
-        const actions = page.locator('#sfx-view-menu');
-        await page.locator('#sfx-view-more').click();
-        await page.waitForFunction(() => document.querySelector('#sfx-view-menu').matches(':popover-open'));
-        const popupBounds = await dialog.boundingBox();
-        await page.mouse.click(popupBounds.x + 12, popupBounds.y + 100);
-        assert(!(await actions.evaluate(el => el.matches(':popover-open'))), 'Clicking the popup background dismisses the action popover');
-        assert(await dialog.evaluate(el => el.open), 'Dismissing actions keeps the main popup open');
-        await page.locator('#sfx-view-more').click();
-        await page.keyboard.press('Escape');
-        assert(!(await actions.evaluate(el => el.matches(':popover-open'))));
-        assert(await dialog.evaluate(el => el.open));
+        await checkActions();
         await page.screenshot({ path: path.join(screenshotDir, 'popup.png') });
         await verifyScrolling('popup');
         assert.equal(await page.locator('#sfx-view-size').count(), 0, 'Full-window control is removed');
