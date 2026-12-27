@@ -78,6 +78,12 @@ ${marker}`);
             };
         });
         await page.addScriptTag({ content: script });
+        assert(await page.evaluate(() => {
+            document.addEventListener('contextmenu', e => e.preventDefault(), { capture: true, once: true });
+            return document.querySelector('#directory-link').dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+            );
+        }), 'Site handlers cannot cancel the native link menu');
         const dialog = page.locator('#sfx-tmdb-modal-backdrop');
         const open = async () => {
             await page.locator('#source-title').click();
@@ -86,6 +92,49 @@ ${marker}`);
         const screenshotDir = path.join(os.tmpdir(), 'sfx-media-redesign');
         fs.mkdirSync(screenshotDir, { recursive: true });
         const settings = page.locator('#sfx-settings-dialog');
+        const actions = page.locator('#sfx-view-menu');
+        async function checkActions() {
+            await page.locator('#sfx-view-more').click();
+            await page.waitForFunction(() => document.querySelector('#sfx-view-menu').matches(':popover-open'));
+            await actions.screenshot({ path: path.join(screenshotDir, 'actions.png') });
+            await page.keyboard.press('ArrowDown');
+            assert(await page.locator('#sfx-view-copy-title').evaluate(el => el === document.activeElement));
+            await page.keyboard.press('ArrowUp');
+            assert(await page.locator('#sfx-view-settings').evaluate(el => el === document.activeElement));
+            const popupBounds = await dialog.boundingBox();
+            await page.mouse.click(popupBounds.x + 12, popupBounds.y + 100);
+            assert(!(await actions.evaluate(el => el.matches(':popover-open'))), 'Clicking the popup background dismisses the action popover');
+            assert(await dialog.evaluate(el => el.open), 'Dismissing actions keeps the main popup open');
+            await page.locator('#sfx-view-more').click();
+            await page.keyboard.press('Escape');
+            assert(!(await actions.evaluate(el => el.matches(':popover-open'))));
+            assert(await dialog.evaluate(el => el.open));
+        }
+
+        if (process.argv.includes('--actions')) {
+            await open();
+            await checkActions();
+            await page.locator('#sfx-view-more').click();
+            await page.locator('#sfx-view-copy-title').click();
+            assert(await page.evaluate(() => copied.length > 0));
+            await page.locator('#sfx-view-more').click();
+            await page.locator('#sfx-view-downloads').click();
+            await page.locator('#source-title.sfx-listing-highlight').waitFor({ timeout: 5000 });
+            await open();
+            await page.evaluate(() => {
+                const data = mockDetails();
+                data.seasons = [{ season_number: 1 }, { season_number: 2 }];
+                mediaBrowserTest.renderMediaView(data, false, { seasonNumber: 1 });
+            });
+            assert.match(await page.locator('#sfx-tmdb-title').textContent(), / - Season 1/);
+            await page.locator('#sfx-view-more').click();
+            await page.locator('#sfx-view-settings').click();
+            assert(await settings.evaluate(el => el.open));
+            assert.deepEqual(errors, []);
+            console.log('PASS: native context menu, drama actions and season title');
+            return;
+        }
+
         const launcher = page.locator('#sfx-corner-launcher');
         const cornerBounds = await launcher.boundingBox();
         assert(cornerBounds.y < 70 && cornerBounds.x > 1300, 'The dot is in the top-right corner');
@@ -236,17 +285,7 @@ ${marker}`);
         assert.equal(await page.locator('.sfx-view-toast').textContent(), 'MyDramaList link copied');
         assert.equal(await dialog.evaluate(el => getComputedStyle(el, '::backdrop').backdropFilter), 'none', 'Main popup backdrop stays clear');
         assert.equal(await page.locator('#sfx-tmdb-ambient-bg').evaluate(el => getComputedStyle(el).filter), 'none', 'Artwork does not blur the popup');
-        const actions = page.locator('#sfx-view-menu');
-        await page.locator('#sfx-view-more').click();
-        await page.waitForFunction(() => document.querySelector('#sfx-view-menu').matches(':popover-open'));
-        const popupBounds = await dialog.boundingBox();
-        await page.mouse.click(popupBounds.x + 12, popupBounds.y + 100);
-        assert(!(await actions.evaluate(el => el.matches(':popover-open'))), 'Clicking the popup background dismisses the action popover');
-        assert(await dialog.evaluate(el => el.open), 'Dismissing actions keeps the main popup open');
-        await page.locator('#sfx-view-more').click();
-        await page.keyboard.press('Escape');
-        assert(!(await actions.evaluate(el => el.matches(':popover-open'))));
-        assert(await dialog.evaluate(el => el.open));
+        await checkActions();
         await page.screenshot({ path: path.join(screenshotDir, 'popup.png') });
         await verifyScrolling('popup');
         assert.equal(await page.locator('#sfx-view-size').count(), 0, 'Full-window control is removed');
