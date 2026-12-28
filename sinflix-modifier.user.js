@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SinFlix Modifier
 // @namespace    https://greasyfork.org/en/users/1490967-asurpbs
-// @version      26.12.27
+// @version      26.12.28
 // @description  Enhances SinFlix pages with Google & MyDramaList search icons, BuzzHeavier ID auto-linking, back-to-top button, inline search, customizable section ordering, and a SinFlix chat button. On BuzzHeavier folder pages: auto-splits episodes by quality (1080p/720p/540p etc.) into separate tables sorted highest-to-lowest. On pst.moe, p.darklab.sh & 0g.gg: clickable links, same-tab opening, and copy-all-links per resolution. On Transfer.it: direct download links, PotPlayer stream integration, and batch copy utilities powered by Dynamic Island. On mega.nz file/folder pages: Dynamic Island pill that opens Fetchrr.io with the link pre-filled. On fetchrr.io: auto-fills the mega link and clicks Parse.
 // @license      MIT
 // @author       asurpbs
@@ -49,6 +49,10 @@
 // @connect      *.omdbapi.com
 // @connect      mydramalist.com
 // @connect      *.mydramalist.com
+// @connect      v3.sg.media-imdb.com
+// @connect      *.media-imdb.com
+// @connect      imdb.com
+// @connect      *.imdb.com
 // @connect      rentry.co
 // @connect      rentry.org
 // @connect      text.is
@@ -70,6 +74,11 @@
     let isActiveSinFlixPage = false;
     // Module-level callback to refresh Completed Dramas Old View UI when toggled in settings
     let syncCompletedOldViewFn = null;
+    // Module-level bridges for Completed Dramas auto-load, Command Palette, and search cache
+    let completedDramasApi = null;
+    let openCommandPaletteFn = null;
+    let closeCommandPaletteFn = null;
+    let clearIntegratedSearchCacheFn = null;
 
     const sfxSettingCache = new Map();
     const sfxIsBlank = v => v === undefined || v === null || v === '';
@@ -372,7 +381,7 @@
     }
 
     // Cross-origin request helper using GM_xmlhttpRequest with fetch fallback
-    function makeSfxRequest(url, headers = {}, method = 'GET', data = null) {
+    function makeSfxRequest(url, headers = {}, method = 'GET', data = null, timeoutMs = 12000) {
         return new Promise((resolve, reject) => {
             const reqMethod = (method || 'GET').toUpperCase();
             if (typeof GM_xmlhttpRequest !== 'undefined') {
@@ -380,7 +389,7 @@
                     method: reqMethod,
                     url: url,
                     headers: headers,
-                    timeout: 12000,
+                    timeout: timeoutMs,
                     onload: function(response) {
                         if (response.status >= 200 && response.status < 400) {
                             resolve(response.responseText);
@@ -404,13 +413,22 @@
                 if (data && (reqMethod === 'POST' || reqMethod === 'PUT')) {
                     fetchOpts.body = data;
                 }
+                let abortTimer = null;
+                if (typeof AbortController !== 'undefined' && timeoutMs > 0) {
+                    const controller = new AbortController();
+                    fetchOpts.signal = controller.signal;
+                    abortTimer = setTimeout(() => controller.abort(), timeoutMs);
+                }
                 fetch(url, fetchOpts)
                     .then(res => {
                         if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
                         return res.text();
                     })
                     .then(resolve)
-                    .catch(reject);
+                    .catch(reject)
+                    .finally(() => {
+                        if (abortTimer) clearTimeout(abortTimer);
+                    });
             } else {
                 reject(new Error('No request mechanism available'));
             }
@@ -6262,6 +6280,10 @@
             opacity: 1;
             transform: translateX(-50%) translateY(0);
         }
+        #sfx-island-wrap.sfx-corner-controls.sfx-search-open #sfx-dock-search-btn[data-tooltip]::after {
+            opacity: 0 !important;
+            visibility: hidden !important;
+        }
         /* Expandable Inline Search Popover attached to dock */
         #sfx-island-wrap.sfx-corner-controls #sfx-island-default-view {
             position: absolute;
@@ -6487,6 +6509,7 @@
             cursor: pointer; transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
         #sfx-settings-dialog select:focus, #sfx-settings-dialog select:focus-visible { border-color: rgba(255, 255, 255, 0.22); box-shadow: none; outline: none !important; }
+        #sfx-settings-dialog #sfx-select-search-sources { width: auto; min-width: 176px; max-width: 55%; }
         #sfx-settings-dialog .sfx-settings-input-row { flex-direction: column; align-items: stretch; gap: 7px; }
         #sfx-settings-dialog .sfx-settings-input-row input { width: 100%; height: 34px; padding: 6px 11px; color: #fff; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; font: inherit; font-size: 13px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
         #sfx-settings-dialog .sfx-settings-input-row input:focus { border-color: #0a84ff; box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.24); outline: none !important; }
@@ -6535,9 +6558,538 @@
             #sfx-settings-dialog :is(.sfx-switch-row, .sfx-settings-select-row, .sfx-settings-input-row) { padding: 14px; gap: 12px; }
             #sfx-settings-dialog select { width: 120px; min-width: 90px; }
         }
+        /* --- Normal Search: Completed Dramas Prompt --- */
+        #sfx-search-completed-prompt {
+            position: absolute;
+            right: 0;
+            bottom: calc(100% + 62px);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            width: min(330px, calc(100vw - 36px));
+            padding: 9px 12px;
+            border-radius: 14px;
+            background: rgba(24, 24, 28, 0.9);
+            backdrop-filter: blur(28px) saturate(190%);
+            -webkit-backdrop-filter: blur(28px) saturate(190%);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 14px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+            color: rgba(245, 245, 247, 0.9);
+            font: 400 12px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            box-sizing: border-box;
+            pointer-events: auto;
+            z-index: 10002;
+        }
+        #sfx-search-completed-prompt[hidden] { display: none !important; }
+        #sfx-search-completed-msg {
+            min-width: 0;
+            flex: 1 1 auto;
+            color: rgba(235, 235, 245, 0.8);
+        }
+        #sfx-search-completed-btn {
+            flex: 0 0 auto;
+            padding: 6px 10px;
+            border: 1px solid rgba(10, 132, 255, 0.55);
+            border-radius: 9px;
+            background: rgba(10, 132, 255, 0.24);
+            color: #d6ebff;
+            font: 600 11.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        #sfx-search-completed-btn:hover:not(:disabled) {
+            background: rgba(10, 132, 255, 0.38);
+            border-color: rgba(56, 152, 255, 0.85);
+            color: #ffffff;
+        }
+        #sfx-search-completed-btn:disabled { opacity: 0.65; cursor: wait; }
+        #sfx-search-completed-btn[hidden] { display: none !important; }
+        html:not(.dark-mode) #sfx-search-completed-prompt {
+            background: rgba(250, 250, 252, 0.94);
+            border-color: rgba(0, 0, 0, 0.12);
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+            color: #1c1c1e;
+        }
+        html:not(.dark-mode) #sfx-search-completed-msg { color: rgba(28, 28, 30, 0.78); }
+        html:not(.dark-mode) #sfx-search-completed-btn {
+            background: rgba(10, 132, 255, 0.12);
+            border-color: rgba(10, 132, 255, 0.42);
+            color: #0066cc;
+        }
+        html:not(.dark-mode) #sfx-search-completed-btn:hover:not(:disabled) {
+            background: rgba(10, 132, 255, 0.2);
+            color: #004999;
+        }
+
+        /* --- Command Palette (macOS Spotlight / Apple Music Liquid Glass) --- */
+        @keyframes sfxCmdIn {
+            from { opacity: 0; transform: translateY(-12px) scale(0.975); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        #sfx-cmd-palette {
+            position: fixed;
+            inset: 0;
+            margin: min(14vh, 120px) auto auto;
+            width: min(680px, calc(100vw - 28px));
+            max-width: none;
+            max-height: min(74dvh, 620px);
+            padding: 0;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 22px;
+            background: linear-gradient(180deg, rgba(44, 46, 56, 0.66) 0%, rgba(28, 30, 38, 0.72) 100%);
+            backdrop-filter: blur(56px) saturate(210%);
+            -webkit-backdrop-filter: blur(56px) saturate(210%);
+            color: #f5f5f7;
+            box-shadow:
+                0 36px 96px rgba(0, 0, 0, 0.56),
+                0 8px 24px rgba(0, 0, 0, 0.28),
+                inset 0 1px 0 rgba(255, 255, 255, 0.28),
+                inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+            overflow: hidden;
+            color-scheme: dark;
+            font: 400 13.5px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", sans-serif;
+            display: flex;
+            flex-direction: column;
+        }
+        #sfx-cmd-palette[open] {
+            animation: sfxCmdIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #sfx-cmd-palette::backdrop {
+            background: rgba(0, 0, 0, 0.22);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+        #sfx-cmd-palette *, #sfx-cmd-palette *::before, #sfx-cmd-palette *::after {
+            box-sizing: border-box;
+        }
+        #sfx-cmd-palette [hidden] { display: none !important; }
+        #sfx-cmd-palette.sfx-cmd-idle #sfx-cmd-results,
+        #sfx-cmd-palette.sfx-cmd-idle .sfx-cmd-footer {
+            display: none !important;
+        }
+        #sfx-cmd-palette.sfx-cmd-idle .sfx-cmd-header {
+            border-bottom-color: transparent;
+        }
+        .sfx-cmd-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 15px 16px 15px 19px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            flex-shrink: 0;
+            transition: border-color 0.16s ease;
+        }
+        .sfx-cmd-search-icon {
+            width: 20px;
+            height: 20px;
+            flex: 0 0 20px;
+            fill: none;
+            stroke: rgba(245, 245, 250, 0.62);
+            stroke-width: 1.9;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+        #sfx-cmd-input {
+            flex: 1 1 auto;
+            min-width: 0;
+            border: 0;
+            background: transparent;
+            color: #ffffff;
+            font: 400 17px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
+            letter-spacing: -0.015em;
+            outline: none !important;
+            padding: 2px 0;
+            appearance: none;
+            -webkit-appearance: none;
+        }
+        #sfx-cmd-input::-webkit-search-cancel-button,
+        #sfx-cmd-input::-webkit-search-decoration,
+        #sfx-cmd-input::-ms-clear {
+            display: none;
+            -webkit-appearance: none;
+        }
+        #sfx-cmd-input::placeholder { color: rgba(235, 235, 245, 0.42); }
+        #sfx-cmd-clear {
+            display: grid;
+            place-items: center;
+            width: 22px;
+            height: 22px;
+            flex: 0 0 22px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.18);
+            color: rgba(255, 255, 255, 0.88);
+            cursor: pointer;
+            transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+        }
+        #sfx-cmd-clear:hover {
+            background: rgba(255, 255, 255, 0.28);
+            color: #ffffff;
+        }
+        #sfx-cmd-clear:active { transform: scale(0.92); }
+        #sfx-cmd-clear svg {
+            width: 11px;
+            height: 11px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2.3;
+            stroke-linecap: round;
+        }
+        #sfx-cmd-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 19px;
+            font-size: 12.5px;
+            line-height: 1.35;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            flex-shrink: 0;
+        }
+        #sfx-cmd-status[data-tone="progress"] { background: rgba(10, 132, 255, 0.12); color: #b9ddff; }
+        #sfx-cmd-status[data-tone="success"] { background: rgba(48, 209, 88, 0.12); color: #96ebb0; }
+        #sfx-cmd-status[data-tone="error"] { background: rgba(255, 69, 58, 0.16); color: #ffb4ae; }
+        #sfx-cmd-status[data-tone="info"] { background: rgba(255, 255, 255, 0.05); color: rgba(235, 235, 245, 0.84); }
+        #sfx-cmd-results {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 8px 10px 10px;
+            overscroll-behavior: contain;
+            scrollbar-width: thin;
+        }
+        .sfx-cmd-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 32px 20px;
+            text-align: center;
+            color: rgba(235, 235, 245, 0.56);
+            font-size: 13px;
+            line-height: 1.45;
+        }
+        .sfx-cmd-empty strong { color: rgba(245, 245, 247, 0.92); font-weight: 600; font-size: 13.5px; }
+        .sfx-cmd-actor-banner {
+            display: flex;
+            align-items: center;
+            padding: 6px 12px 7px;
+            color: rgba(235, 235, 245, 0.48);
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+        }
+        .sfx-cmd-item {
+            display: grid;
+            grid-template-columns: 44px minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 14px;
+            padding: 9px 12px;
+            border-radius: 13px;
+            border: 0;
+            cursor: pointer;
+            transition: background-color 0.14s ease, box-shadow 0.14s ease;
+        }
+        .sfx-cmd-item + .sfx-cmd-item { margin-top: 2px; }
+        .sfx-cmd-item:hover {
+            background: rgba(255, 255, 255, 0.07);
+        }
+        .sfx-cmd-item.sfx-cmd-active {
+            background: rgba(255, 255, 255, 0.115);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+        }
+        .sfx-cmd-poster {
+            width: 44px;
+            height: 64px;
+            border-radius: 8px;
+            overflow: hidden;
+            background: rgba(255, 255, 255, 0.08);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+            display: grid;
+            place-items: center;
+            color: rgba(235, 235, 245, 0.38);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+        }
+        .sfx-cmd-poster img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .sfx-cmd-info {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .sfx-cmd-title-row {
+            display: flex;
+            align-items: baseline;
+            gap: 7px;
+            min-width: 0;
+            flex-wrap: wrap;
+        }
+        .sfx-cmd-title {
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: -0.015em;
+            color: #ffffff;
+            line-height: 1.25;
+        }
+        .sfx-cmd-year {
+            font-size: 12.5px;
+            font-weight: 400;
+            color: rgba(235, 235, 245, 0.5);
+            flex-shrink: 0;
+        }
+        .sfx-cmd-page-indicator {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 11px;
+            font-weight: 500;
+            color: rgba(74, 222, 128, 0.88);
+            white-space: nowrap;
+        }
+        .sfx-cmd-page-indicator::before {
+            content: '';
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: currentColor;
+            flex-shrink: 0;
+        }
+        .sfx-cmd-missing-indicator {
+            display: inline-flex;
+            align-items: center;
+            font-size: 11px;
+            font-weight: 500;
+            color: rgba(255, 138, 128, 0.92);
+            white-space: nowrap;
+        }
+        .sfx-cmd-meta {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+            font-size: 12.5px;
+            color: rgba(235, 235, 245, 0.6);
+            line-height: 1.3;
+        }
+        .sfx-cmd-sep { opacity: 0.45; }
+        .sfx-cmd-rating {
+            color: rgba(248, 212, 92, 0.9);
+            font-weight: 500;
+        }
+        .sfx-cmd-source-caption {
+            color: rgba(235, 235, 245, 0.4);
+            font-size: 11.5px;
+        }
+        .sfx-cmd-cast {
+            font-size: 12px;
+            color: rgba(235, 235, 245, 0.44);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.3;
+        }
+        .sfx-cmd-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            flex-shrink: 0;
+            opacity: 0.72;
+            transition: opacity 0.14s ease;
+        }
+        .sfx-cmd-item:hover .sfx-cmd-actions,
+        .sfx-cmd-item.sfx-cmd-active .sfx-cmd-actions,
+        .sfx-cmd-actions:focus-within {
+            opacity: 1;
+        }
+        .sfx-cmd-action-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4.5px;
+            height: 28px;
+            padding: 0 10px;
+            border-radius: 999px;
+            border: 1px solid transparent;
+            background: rgba(255, 255, 255, 0.06);
+            color: rgba(235, 235, 245, 0.66);
+            font: 500 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+        }
+        .sfx-cmd-action-btn svg {
+            width: 12px;
+            height: 12px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.9;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            flex-shrink: 0;
+            opacity: 0.85;
+        }
+        .sfx-cmd-action-btn:hover:not(:disabled) {
+            background: rgba(255, 255, 255, 0.16);
+            color: #ffffff;
+        }
+        .sfx-cmd-action-btn:active:not(:disabled) {
+            transform: scale(0.95);
+        }
+        .sfx-cmd-action-btn.sfx-cmd-copied {
+            background: rgba(48, 209, 88, 0.2);
+            color: #8df0a8;
+        }
+        .sfx-cmd-action-btn:disabled { opacity: 0.55; cursor: wait; }
+        .sfx-cmd-footer {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 12px;
+            padding: 8px 18px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(0, 0, 0, 0.14);
+            color: rgba(235, 235, 245, 0.44);
+            font-size: 11px;
+            flex-shrink: 0;
+        }
+        .sfx-cmd-hints {
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .sfx-cmd-footer kbd {
+            display: inline-block;
+            padding: 1px 5px;
+            margin-right: 4px;
+            border-radius: 4px;
+            background: rgba(255, 255, 255, 0.09);
+            border: 0;
+            color: rgba(245, 245, 247, 0.72);
+            font: 500 10px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        /* Vivid Normal-Search-Style Highlight for Command Palette Navigation */
+        .entry-text article .sfx-cmd-match-highlight {
+            background-color: rgba(0, 230, 118, 0.92) !important;
+            color: #000000 !important;
+            border-radius: 3px;
+            padding: 1px 4px;
+            font-weight: 600;
+            box-shadow: 0 0 10px rgba(0, 230, 118, 0.85) !important;
+            text-shadow: none !important;
+            transition: none !important;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone;
+        }
+        /* Command Palette Light Mode (macOS Liquid Glass) */
+        html:not(.dark-mode) #sfx-cmd-palette {
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(244, 245, 249, 0.82) 100%);
+            border-color: rgba(255, 255, 255, 0.78);
+            color: #1c1c1e;
+            color-scheme: light;
+            box-shadow:
+                0 32px 84px rgba(0, 0, 0, 0.18),
+                0 0 0 0.5px rgba(0, 0, 0, 0.08),
+                inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        }
+        html:not(.dark-mode) #sfx-cmd-palette::backdrop {
+            background: rgba(0, 0, 0, 0.12);
+        }
+        html:not(.dark-mode) .sfx-cmd-header,
+        html:not(.dark-mode) #sfx-cmd-status { border-bottom-color: rgba(0, 0, 0, 0.07); }
+        html:not(.dark-mode) #sfx-cmd-palette.sfx-cmd-idle .sfx-cmd-header { border-bottom-color: transparent; }
+        html:not(.dark-mode) #sfx-cmd-input { color: #111113; }
+        html:not(.dark-mode) #sfx-cmd-input::placeholder { color: rgba(28, 28, 30, 0.42); }
+        html:not(.dark-mode) .sfx-cmd-search-icon { stroke: rgba(28, 28, 30, 0.5); }
+        html:not(.dark-mode) #sfx-cmd-clear {
+            background: rgba(0, 0, 0, 0.12);
+            color: rgba(28, 28, 30, 0.78);
+        }
+        html:not(.dark-mode) #sfx-cmd-clear:hover {
+            background: rgba(0, 0, 0, 0.2);
+            color: #000000;
+        }
+        html:not(.dark-mode) .sfx-cmd-item:hover { background: rgba(0, 0, 0, 0.045); }
+        html:not(.dark-mode) .sfx-cmd-item.sfx-cmd-active {
+            background: rgba(0, 0, 0, 0.075);
+            box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+        }
+        html:not(.dark-mode) .sfx-cmd-poster {
+            background: rgba(0, 0, 0, 0.06);
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12), inset 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+            color: rgba(28, 28, 30, 0.44);
+        }
+        html:not(.dark-mode) .sfx-cmd-title { color: #111113; }
+        html:not(.dark-mode) .sfx-cmd-year { color: rgba(28, 28, 30, 0.5); }
+        html:not(.dark-mode) .sfx-cmd-page-indicator { color: #1a8a3d; }
+        html:not(.dark-mode) .sfx-cmd-missing-indicator { color: #c0281e; }
+        html:not(.dark-mode) .sfx-cmd-meta { color: rgba(28, 28, 30, 0.62); }
+        html:not(.dark-mode) .sfx-cmd-rating { color: #9c7200; }
+        html:not(.dark-mode) .sfx-cmd-source-caption { color: rgba(28, 28, 30, 0.42); }
+        html:not(.dark-mode) .sfx-cmd-cast { color: rgba(28, 28, 30, 0.5); }
+        html:not(.dark-mode) .sfx-cmd-empty { color: rgba(28, 28, 30, 0.58); }
+        html:not(.dark-mode) .sfx-cmd-empty strong { color: #111113; }
+        html:not(.dark-mode) .sfx-cmd-actor-banner { color: rgba(28, 28, 30, 0.5); }
+        html:not(.dark-mode) .sfx-cmd-action-btn {
+            background: rgba(0, 0, 0, 0.055);
+            color: rgba(28, 28, 30, 0.72);
+        }
+        html:not(.dark-mode) .sfx-cmd-action-btn:hover:not(:disabled) {
+            background: rgba(0, 0, 0, 0.11);
+            color: #000000;
+        }
+        html:not(.dark-mode) .sfx-cmd-action-btn.sfx-cmd-copied {
+            background: rgba(52, 199, 89, 0.16);
+            color: #1c7d36;
+        }
+        html:not(.dark-mode) .sfx-cmd-footer {
+            background: rgba(0, 0, 0, 0.035);
+            border-top-color: rgba(0, 0, 0, 0.07);
+            color: rgba(28, 28, 30, 0.52);
+        }
+        html:not(.dark-mode) .sfx-cmd-footer kbd {
+            background: rgba(0, 0, 0, 0.07);
+            color: rgba(28, 28, 30, 0.78);
+        }
+        html:not(.dark-mode) #sfx-cmd-status[data-tone="progress"] { background: rgba(10, 132, 255, 0.08); color: #0055b3; }
+        html:not(.dark-mode) #sfx-cmd-status[data-tone="success"] { background: rgba(52, 199, 89, 0.1); color: #1c7d36; }
+        html:not(.dark-mode) #sfx-cmd-status[data-tone="error"] { background: rgba(255, 59, 48, 0.09); color: #b81d13; }
+        html:not(.dark-mode) #sfx-cmd-status[data-tone="info"] { background: rgba(0, 0, 0, 0.04); color: #3a3a3c; }
+        @media (max-width: 680px) {
+            #sfx-cmd-palette {
+                margin: auto 0 0;
+                width: 100%;
+                max-height: 86dvh;
+                border-radius: 22px 22px 0 0;
+                border-bottom: 0;
+            }
+            .sfx-cmd-footer { display: none; }
+        }
+        @media (max-width: 520px) {
+            .sfx-cmd-item {
+                grid-template-columns: 44px minmax(0, 1fr);
+                align-items: start;
+                gap: 8px 12px;
+            }
+            .sfx-cmd-actions {
+                grid-column: 2;
+                opacity: 1;
+            }
+        }
         @media (prefers-reduced-motion: reduce) {
             #sfx-tmdb-modal-backdrop, #sfx-tmdb-modal-backdrop *, #sfx-tmdb-modal-backdrop *::before,
             #sfx-settings-dialog, #sfx-settings-dialog *,
+            #sfx-cmd-palette, #sfx-cmd-palette *,
             .sfx-apple-spinner, .sfx-apple-spinner span, .sfx-img-skeleton,
             .sfx-old-view-bar, .sfx-filter-container *, .sfx-day-header * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
         }
@@ -6713,6 +7265,44 @@
              highlightActiveMatch();
          }
          updateCounter(activeMatchIndex + 1, matches.length);
+         updateNormalSearchCompletedPrompt(lastSearchedQuery, matches.length);
+    }
+
+    function updateNormalSearchCompletedPrompt(query, matchCount, extraMsg = '', showButton = true) {
+        const prompt = document.getElementById('sfx-search-completed-prompt');
+        if (!prompt) return;
+        const wrap = document.getElementById('sfx-island-wrap');
+        const msgEl = document.getElementById('sfx-search-completed-msg');
+        const btnEl = document.getElementById('sfx-search-completed-btn');
+        const searchOpen = !!wrap && wrap.classList.contains('sfx-search-open');
+        const integrationEnabled = getSetting('sfx-search-integration-enabled', false);
+        const q = String(query || '').trim();
+        const canOfferCompleted = !!completedDramasApi && completedDramasApi.hasSubsites() && !completedDramasApi.isLoaded();
+
+        if (!searchOpen || integrationEnabled || q.length < 2 || matchCount > 0) {
+            prompt.hidden = true;
+            return;
+        }
+        if (extraMsg) {
+            if (msgEl) msgEl.textContent = extraMsg;
+            if (btnEl) {
+                btnEl.hidden = !showButton;
+                btnEl.disabled = false;
+            }
+            prompt.hidden = false;
+            return;
+        }
+        if (!canOfferCompleted) {
+            prompt.hidden = true;
+            return;
+        }
+        if (msgEl) msgEl.textContent = 'No matches on this page';
+        if (btnEl) {
+            btnEl.hidden = false;
+            btnEl.disabled = false;
+            btnEl.textContent = 'Search in Completed Dramas';
+        }
+        prompt.hidden = false;
     }
 
     function clearHighlights() {
@@ -6983,7 +7573,7 @@
             ['hosts', 'Download hosts', 'Customize BuzzHeavier, Transfer.it, pst.moe, and PrivateBin.', '<path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 17.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5"/>', 'linear-gradient(145deg,#ffb340,#ff9500)'],
             ['about', 'About', 'SinFlix Modifier and helpful links.', '<path d="M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0"/>', '#6e8995']
         ];
-        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '26.12.27';
+        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '26.12.28';
         const dialog = document.createElement('dialog');
         dialog.id = 'sfx-settings-dialog';
         dialog.setAttribute('closedby', 'any');
@@ -7004,7 +7594,7 @@
         aboutBody.innerHTML = `<p>SinFlix Modifier <strong>${escapeHtml(version)}</strong></p><p>Drama previews and download tools, in one userscript.</p><a href="https://github.com/mthlpbs/sinflix-modifier" target="_blank" rel="noopener noreferrer">View project on GitHub</a>`;
         dialog.querySelector('[data-settings-panel="about"]').appendChild(aboutBody);
 
-        const mapping = { 'General Layout': 'general', 'Drama Title Click Options': 'drama', 'TheMovieDB': 'tmdb', 'Download Enhancements': 'links' };
+        const mapping = { 'General Layout': 'general', 'Search Integration': 'general', 'Drama Title Click Options': 'drama', 'TheMovieDB': 'tmdb', 'Download Enhancements': 'links' };
         for (const { name, group } of groups) {
             const panel = dialog.querySelector(`[data-settings-panel="${mapping[name] || 'hosts'}"]`);
             const heading = document.createElement('h3');
@@ -7024,6 +7614,8 @@
             'sfx-toggle-back-to-top': 'Quickly return to the top of long pages.',
             'sfx-toggle-move-ongoing': 'Show ongoing dramas before completed titles.',
             'sfx-toggle-completed-old-view': 'Show a button to load all completed dramas from the split pages directly on SinFlix.',
+            'sfx-toggle-search-integration': 'Open Search as a Korean-only command palette powered by IMDb and MyDramaList, including actor and actress TV series.',
+            'sfx-select-search-sources': 'Choose which providers power Korean title and cast results in the command palette.',
             'sfx-select-chat-style': 'Open SinFlix Chat in a popup window or a new browser tab.',
             'sfx-toggle-drama-search': 'Open drama details or quick actions when you click a title.',
             'sfx-toggle-tmdb-enabled': 'Show artwork, ratings, trailers, cast, and episode details.',
@@ -7206,16 +7798,50 @@
         const closeSearch = () => {
             wrap.classList.remove('sfx-search-open');
             searchToggle.setAttribute('aria-expanded', 'false');
+            const completedPrompt = wrap.querySelector('#sfx-search-completed-prompt');
+            if (completedPrompt) completedPrompt.hidden = true;
         };
         searchToggle.addEventListener('click', (e) => {
             e.stopPropagation();
+            if (getSetting('sfx-search-integration-enabled', false) && typeof openCommandPaletteFn === 'function') {
+                closeSearch();
+                openCommandPaletteFn();
+                return;
+            }
             const open = wrap.classList.toggle('sfx-search-open');
             searchToggle.setAttribute('aria-expanded', String(open));
             if (open && searchInput) {
                 setTimeout(() => searchInput.focus(), 40);
+                if (searchInput.value.trim().length >= 2) {
+                    updateNormalSearchCompletedPrompt(searchInput.value.trim(), matches.length);
+                }
+            } else {
+                const completedPrompt = wrap.querySelector('#sfx-search-completed-prompt');
+                if (completedPrompt) completedPrompt.hidden = true;
             }
         });
         document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && isActiveSinFlixPage) {
+                const settingsOpen = document.getElementById('sfx-settings-dialog')?.open;
+                const tmdbOpen = document.getElementById('sfx-tmdb-modal-backdrop')?.open;
+                if (!settingsOpen && !tmdbOpen) {
+                    e.preventDefault();
+                    if (getSetting('sfx-search-integration-enabled', false) && typeof openCommandPaletteFn === 'function') {
+                        closeSearch();
+                        openCommandPaletteFn();
+                    } else {
+                        if (!wrap.classList.contains('sfx-search-open')) {
+                            wrap.classList.add('sfx-search-open');
+                            searchToggle.setAttribute('aria-expanded', 'true');
+                        }
+                        if (searchInput) {
+                            searchInput.focus();
+                            searchInput.select();
+                        }
+                    }
+                    return;
+                }
+            }
             if (e.key === 'Escape' && wrap.classList.contains('sfx-search-open')) {
                 closeSearch();
                 searchToggle.focus();
@@ -7246,6 +7872,9 @@
         const toggleDramaSearch = wrap.querySelector('#sfx-toggle-drama-search');
         const toggleMoveOngoing = wrap.querySelector('#sfx-toggle-move-ongoing');
         const toggleCompletedOldView = wrap.querySelector('#sfx-toggle-completed-old-view');
+        const toggleSearchIntegration = wrap.querySelector('#sfx-toggle-search-integration');
+        const selectSearchSources = wrap.querySelector('#sfx-select-search-sources');
+        const completedPromptBtn = wrap.querySelector('#sfx-search-completed-btn');
         const toggleMegaFetchrr = wrap.querySelector('#sfx-toggle-mega-fetchrr');
         const selectMegaFetchrrStyle = wrap.querySelector('#sfx-select-mega-fetchrr-style');
         const selectChatStyle = wrap.querySelector('#sfx-select-chat-style');
@@ -7399,8 +8028,32 @@
             lastSearchedQuery = '';
             clearBtn.style.display = 'none';
             performSearch('');
+            updateNormalSearchCompletedPrompt('', 0);
             input.focus();
         });
+
+        if (completedPromptBtn) {
+            completedPromptBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (!completedDramasApi || !completedDramasApi.hasSubsites()) return;
+                const msgEl = wrap.querySelector('#sfx-search-completed-msg');
+                completedPromptBtn.disabled = true;
+                completedPromptBtn.textContent = 'Loading completed dramas...';
+                if (msgEl) msgEl.textContent = 'Enabling & loading Completed Dramas...';
+                const res = await completedDramasApi.enableAndLoad();
+                const q = input.value.trim();
+                if (res && res.ok) {
+                    performSearch(q);
+                    if (matches.length === 0 && q.length >= 2) {
+                        updateNormalSearchCompletedPrompt(q, 0, 'No matches found in Completed Dramas', false);
+                    }
+                } else {
+                    updateNormalSearchCompletedPrompt(q, 0, (res && res.errorMsg) || 'Failed to load completed dramas.', true);
+                    completedPromptBtn.disabled = false;
+                    completedPromptBtn.textContent = 'Retry Completed Dramas';
+                }
+            });
+        }
 
         // Action buttons listeners
         chatBtn.addEventListener('click', (e) => {
@@ -7545,6 +8198,28 @@
                 if (typeof syncCompletedOldViewFn === 'function') {
                     syncCompletedOldViewFn();
                 }
+            });
+        }
+
+        if (toggleSearchIntegration) {
+            toggleSearchIntegration.checked = getSetting('sfx-search-integration-enabled', false);
+            toggleSearchIntegration.addEventListener('change', () => {
+                setSetting('sfx-search-integration-enabled', toggleSearchIntegration.checked);
+                wrap.classList.remove('sfx-search-open');
+                const searchToggle = wrap.querySelector('#sfx-dock-search-btn');
+                if (searchToggle) searchToggle.setAttribute('aria-expanded', 'false');
+                const completedPrompt = wrap.querySelector('#sfx-search-completed-prompt');
+                if (completedPrompt) completedPrompt.hidden = true;
+                if (typeof closeCommandPaletteFn === 'function') closeCommandPaletteFn();
+            });
+        }
+
+        if (selectSearchSources) {
+            const rawSources = getSetting('sfx-search-integration-sources', 'both');
+            selectSearchSources.value = ['both', 'imdb', 'mydramalist'].includes(rawSources) ? rawSources : 'both';
+            selectSearchSources.addEventListener('change', () => {
+                setSetting('sfx-search-integration-sources', selectSearchSources.value);
+                if (typeof clearIntegratedSearchCacheFn === 'function') clearIntegratedSearchCacheFn();
             });
         }
 
@@ -7948,6 +8623,7 @@
             renderCompletedDramasList(items, parent, anchor);
             contentEls.forEach(el => el.remove());
             syncCompletedOldViewFn = null;
+            completedDramasApi = null;
             return;
         }
 
@@ -7956,6 +8632,7 @@
         if (subsiteLinks.length === 0) {
             // Do not render an empty/useless episode filter bar
             syncCompletedOldViewFn = null;
+            completedDramasApi = null;
             return;
         }
 
@@ -7977,6 +8654,7 @@
             succeededCount: 0,
             loadedCount: 0
         };
+        let activeLoadPromise = null;
 
         const createSpinnerIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="animation: sfx-spin 1s linear infinite;"><path d="M12 4V2A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8z"/></svg>`;
         const createLoadIcon = () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
@@ -7990,94 +8668,104 @@
             state.failedCount = 0;
         }
 
-        async function loadAllSubsiteDramas() {
-            if (state.loading) return;
+        function loadAllSubsiteDramas() {
+            if (state.loading && activeLoadPromise) return activeLoadPromise;
             state.loading = true;
             state.errorMsg = '';
             renderOldViewBar();
 
-            const total = subsiteLinks.length;
-            let completed = 0;
-            const results = new Array(total).fill(null);
-
-            const updateProgress = () => {
-                const btn = parent.querySelector('#sfx-load-old-view-btn');
-                if (btn) {
-                    btn.innerHTML = `${createSpinnerIcon()}<span>Loading completed dramas (${completed}/${total})...</span>`;
-                }
-            };
-            updateProgress();
-
-            await Promise.all(subsiteLinks.map(async (link, idx) => {
+            activeLoadPromise = (async () => {
                 try {
-                    const html = await makeSfxRequest(link.url);
-                    const doc = new DOMParser().parseFromString(html, 'text/html');
-                    const parsedArticle = doc.querySelector('.entry-text article') || doc.querySelector('article') || doc.body;
-                    const { contentEls: remoteContentEls } = extractCompletedSectionElements(parsedArticle);
-                    const remoteItems = extractDramaItemsFromElements(remoteContentEls);
-                    const validItems = remoteItems.filter(i => i.hasListingMarker);
-                    results[idx] = { ok: validItems.length > 0, items: validItems, url: link.url };
-                } catch (_) {
-                    results[idx] = { ok: false, items: [], url: link.url };
-                } finally {
-                    completed++;
-                    updateProgress();
-                }
-            }));
+                    const total = subsiteLinks.length;
+                    let completed = 0;
+                    const results = new Array(total).fill(null);
 
-            const combinedItems = [];
-            let succeeded = 0;
-            let failed = 0;
-            for (const res of results) {
-                if (res && res.ok) {
-                    succeeded++;
-                    for (const item of res.items) {
-                        const importedNodes = [];
-                        for (const n of item.nodes) {
-                            const cloned = document.importNode(n, true);
-                            const clean = sanitizeImportedNode(cloned);
-                            if (clean) importedNodes.push(clean);
+                    const updateProgress = () => {
+                        const btn = parent.querySelector('#sfx-load-old-view-btn');
+                        if (btn) {
+                            btn.innerHTML = `${createSpinnerIcon()}<span>Loading completed dramas (${completed}/${total})...</span>`;
                         }
-                        if (importedNodes.length > 0) {
-                            combinedItems.push({
-                                nodes: importedNodes,
-                                text: item.text,
-                                episodes: item.episodes,
-                                hasListingMarker: item.hasListingMarker
-                            });
+                    };
+                    updateProgress();
+
+                    await Promise.all(subsiteLinks.map(async (link, idx) => {
+                        try {
+                            const html = await makeSfxRequest(link.url);
+                            const doc = new DOMParser().parseFromString(html, 'text/html');
+                            const parsedArticle = doc.querySelector('.entry-text article') || doc.querySelector('article') || doc.body;
+                            const { contentEls: remoteContentEls } = extractCompletedSectionElements(parsedArticle);
+                            const remoteItems = extractDramaItemsFromElements(remoteContentEls);
+                            const validItems = remoteItems.filter(i => i.hasListingMarker);
+                            results[idx] = { ok: validItems.length > 0, items: validItems, url: link.url };
+                        } catch (_) {
+                            results[idx] = { ok: false, items: [], url: link.url };
+                        } finally {
+                            completed++;
+                            updateProgress();
+                        }
+                    }));
+
+                    const combinedItems = [];
+                    let succeeded = 0;
+                    let failed = 0;
+                    for (const res of results) {
+                        if (res && res.ok) {
+                            succeeded++;
+                            for (const item of res.items) {
+                                const importedNodes = [];
+                                for (const n of item.nodes) {
+                                    const cloned = document.importNode(n, true);
+                                    const clean = sanitizeImportedNode(cloned);
+                                    if (clean) importedNodes.push(clean);
+                                }
+                                if (importedNodes.length > 0) {
+                                    combinedItems.push({
+                                        nodes: importedNodes,
+                                        text: item.text,
+                                        episodes: item.episodes,
+                                        hasListingMarker: item.hasListingMarker
+                                    });
+                                }
+                            }
+                        } else {
+                            failed++;
                         }
                     }
-                } else {
-                    failed++;
+
+                    state.loading = false;
+                    if (!getSetting('sfx-completed-old-view', true)) {
+                        syncCompletedOldView();
+                        return { ok: false, count: 0, errorMsg: 'Completed dramas view is disabled.' };
+                    }
+
+                    if (combinedItems.length === 0) {
+                        state.errorMsg = `Could not load completed dramas from the ${total} linked page${total === 1 ? '' : 's'}. Check your connection or try again.`;
+                        renderOldViewBar();
+                        return { ok: false, count: 0, errorMsg: state.errorMsg };
+                    }
+
+                    contentEls.forEach(el => { el.style.display = 'none'; });
+                    const rendered = renderCompletedDramasList(combinedItems, parent, contentEls[0]);
+                    state.loaded = true;
+                    state.succeededCount = succeeded;
+                    state.failedCount = failed;
+                    state.loadedCount = rendered ? rendered.count : combinedItems.length;
+                    state.errorMsg = failed > 0 ? `Loaded partial list (${failed} of ${total} page${total === 1 ? '' : 's'} failed to load).` : '';
+
+                    renderOldViewBar();
+
+                    if (rendered && rendered.container) {
+                        await enhancePageContent(rendered.container);
+                        refreshDownloadLinkLabels(rendered.container);
+                    }
+                    return { ok: true, count: state.loadedCount, errorMsg: state.errorMsg };
+                } finally {
+                    state.loading = false;
+                    activeLoadPromise = null;
                 }
-            }
+            })();
 
-            state.loading = false;
-            if (!getSetting('sfx-completed-old-view', true)) {
-                syncCompletedOldView();
-                return;
-            }
-
-            if (combinedItems.length === 0) {
-                state.errorMsg = `Could not load completed dramas from the ${total} linked page${total === 1 ? '' : 's'}. Check your connection or try again.`;
-                renderOldViewBar();
-                return;
-            }
-
-            contentEls.forEach(el => { el.style.display = 'none'; });
-            const rendered = renderCompletedDramasList(combinedItems, parent, contentEls[0]);
-            state.loaded = true;
-            state.succeededCount = succeeded;
-            state.failedCount = failed;
-            state.loadedCount = rendered ? rendered.count : combinedItems.length;
-            state.errorMsg = failed > 0 ? `Loaded partial list (${failed} of ${total} page${total === 1 ? '' : 's'} failed to load).` : '';
-
-            renderOldViewBar();
-
-            if (rendered && rendered.container) {
-                enhancePageContent(rendered.container);
-                refreshDownloadLinkLabels(rendered.container);
-            }
+            return activeLoadPromise;
         }
 
         function renderOldViewBar() {
@@ -8171,15 +8859,33 @@
         }
 
         syncCompletedOldViewFn = syncCompletedOldView;
+        completedDramasApi = {
+            hasSubsites: () => subsiteLinks.length > 0,
+            isLoaded: () => state.loaded,
+            isLoading: () => state.loading,
+            getSubsiteCount: () => subsiteLinks.length,
+            enableAndLoad: async () => {
+                if (!getSetting('sfx-completed-old-view', true)) {
+                    setSetting('sfx-completed-old-view', true);
+                    const toggle = document.getElementById('sfx-toggle-completed-old-view');
+                    if (toggle) toggle.checked = true;
+                    syncCompletedOldView();
+                }
+                if (state.loaded) {
+                    return { ok: true, alreadyLoaded: true, count: state.loadedCount, errorMsg: '' };
+                }
+                return await loadAllSubsiteDramas();
+            }
+        };
         syncCompletedOldView();
     }
 
     function enhancePageContent(root) {
-        if (!root) return;
+        if (!root) return Promise.resolve();
         const convertBuzz = getSetting('sfx-buzzheavier-convert', true);
         const searchEnabled = getSetting('sfx-drama-search-enabled', true);
 
-        if (!convertBuzz && !searchEnabled) return;
+        if (!convertBuzz && !searchEnabled) return Promise.resolve();
 
         const buzzRegex = /\b(?![a-zA-Z]{12}\b)([a-zA-Z0-9]{12})\b/g;
         const dramaPatterns = [
@@ -8243,6 +8949,8 @@
         }
 
         let idx = 0;
+        let resolveEnhance = null;
+        const enhanceDone = new Promise(resolve => { resolveEnhance = resolve; });
         function processBatch() {
             const batchSize = 80;
             const end = Math.min(idx + batchSize, textNodes.length);
@@ -8316,6 +9024,8 @@
 
             if (idx < textNodes.length) {
                 setTimeout(processBatch, 0);
+            } else if (resolveEnhance) {
+                resolveEnhance();
             }
         }
 
@@ -8352,6 +9062,7 @@
         }
 
         processBatch();
+        return enhanceDone;
     }
 
     function sfxOpenPopup(url) {
@@ -11277,6 +11988,11 @@
         const wrap = document.createElement('div');
         wrap.id = 'sfx-island-wrap';
         wrap.innerHTML = `
+            <!-- Normal Search Completed Dramas Prompt -->
+            <div id="sfx-search-completed-prompt" hidden>
+                <span id="sfx-search-completed-msg">No matches on this page</span>
+                <button type="button" id="sfx-search-completed-btn">Search in Completed Dramas</button>
+            </div>
             <!-- Default View -->
             <div id="sfx-island-default-view">
                 <div id="sfx-island-search-icon">
@@ -11345,6 +12061,27 @@
                             <select id="sfx-select-chat-style">
                                 <option value="popup">Popup Window</option>
                                 <option value="tab">New Tab</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- SECTION: SEARCH INTEGRATION -->
+                    <div class="sfx-settings-section-title">Search Integration</div>
+                    <div class="sfx-settings-group">
+                        <div class="sfx-switch-row">
+                            <span class="sfx-switch-label">IMDb &amp; MyDramaList Search</span>
+                            <label class="sfx-switch">
+                                <input type="checkbox" id="sfx-toggle-search-integration">
+                                <span class="sfx-slider"></span>
+                            </label>
+                        </div>
+                        <div class="sfx-settings-row-divider"></div>
+                        <div class="sfx-settings-select-row">
+                            <span class="sfx-select-label">Search Sources</span>
+                            <select id="sfx-select-search-sources">
+                                <option value="both">IMDb &amp; MyDramaList</option>
+                                <option value="imdb">IMDb Only</option>
+                                <option value="mydramalist">MyDramaList Only</option>
                             </select>
                         </div>
                     </div>
@@ -12467,11 +13204,13 @@
         let listingNavigationId = 0;
         let highlightedListing = null;
         let listingHighlightTimer;
-        async function showDramaListing(listing) {
+        async function showDramaListing(listing, options = {}) {
             if (!listing?.isConnected) return;
+            const highlightClass = options.highlightClass || 'sfx-listing-highlight';
+            const durationMs = options.durationMs || 2200;
             const navigationId = ++listingNavigationId;
             clearTimeout(listingHighlightTimer);
-            highlightedListing?.classList.remove('sfx-listing-highlight');
+            highlightedListing?.classList.remove('sfx-listing-highlight', 'sfx-cmd-match-highlight');
             if (tmdbModalEl?.open) {
                 const closed = new Promise(resolve => tmdbModalEl.addEventListener('close', resolve, { once: true }));
                 closeTmdbModal();
@@ -12495,8 +13234,11 @@
             if (!listing.hasAttribute('tabindex')) listing.tabIndex = -1;
             listing.focus({ preventScroll: true });
             highlightedListing = listing;
-            listing.classList.add('sfx-listing-highlight');
-            listingHighlightTimer = setTimeout(() => { listing.classList.remove('sfx-listing-highlight'); highlightedListing = null; }, 2200);
+            listing.classList.add(highlightClass);
+            listingHighlightTimer = setTimeout(() => {
+                listing.classList.remove('sfx-listing-highlight', 'sfx-cmd-match-highlight');
+                if (highlightedListing === listing) highlightedListing = null;
+            }, durationMs);
         }
 
         function renderDownloadOptions(data) {
@@ -16184,6 +16926,1011 @@
                 }
             }
         });
+
+
+        // ==========================================
+        // Korean-Only IMDb & MyDramaList Command Palette
+        // ==========================================
+        const imdbMetaCache = new Map();
+        const integratedSearchCache = new Map();
+        clearIntegratedSearchCacheFn = () => { integratedSearchCache.clear(); };
+
+        function normalizeSearchKey(str) {
+            return String(str || '')
+                .normalize('NFKD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9\u3131-\uD79D]+/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        function isKoreanCountryString(country) {
+            if (!country || typeof country !== 'string') return false;
+            const parts = country.split(/[,;/|]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+            return parts.some(p => p === 'south korea' || p === 'korea' || p === 'republic of korea' || p === 'kr');
+        }
+
+        function isMdlCloudflareBlocked(html) {
+            if (!html || typeof html !== 'string') return true;
+            return /<title>\s*Just a moment/i.test(html) || /cf-browser-verification|challenge-platform/i.test(html);
+        }
+
+        function isMdlKoreanMuted(muted) {
+            if (!muted || typeof muted !== 'string') return false;
+            const lower = muted.toLowerCase();
+            if (/north\s*korea/.test(lower)) return false;
+            return /south\s*korea|\bkorean\b|\bkorea\b/.test(lower);
+        }
+
+        function isMdlForeignMuted(muted) {
+            if (!muted || typeof muted !== 'string') return false;
+            const lower = muted.toLowerCase();
+            if (isMdlKoreanMuted(lower)) return false;
+            return /(china|chinese|japan|japanese|taiwan|taiwanese|thailand|thai|hong\s*kong|philippines|filipino|vietnam|vietnamese|singapore|malaysia|indonesia)/.test(lower);
+        }
+
+        function buildTitleCandidates(titles) {
+            const out = [];
+            const seen = new Set();
+            const add = (raw) => {
+                const cleaned = String(raw || '')
+                    .replace(/\(\s*\d{4}\s*\)/g, '')
+                    .replace(/\[.*?\]/g, '')
+                    .replace(/\b(?:season|s)\s*0*(\d+)\b/gi, '$1')
+                    .trim();
+                const baseStripped = String(raw || '')
+                    .replace(/\(\s*\d{4}\s*\)/g, '')
+                    .replace(/\[.*?\]/g, '')
+                    .replace(/\s+(?:season\s*\d+|s\d+)\b/gi, '')
+                    .trim();
+                for (const variant of [raw, cleaned, baseStripped]) {
+                    const norm = stripThe(stripPunct(variant));
+                    if (norm && !seen.has(norm)) {
+                        seen.add(norm);
+                        out.push(norm);
+                    }
+                }
+            };
+            for (const t of (titles || [])) {
+                if (!t) continue;
+                add(t);
+                const lower = String(t).replace(/\(\s*\d{4}\s*\)/g, '').trim().toLowerCase();
+                if (K_DRAMA_ALIASES[lower]) add(K_DRAMA_ALIASES[lower]);
+                for (const [alias, canonical] of Object.entries(K_DRAMA_ALIASES)) {
+                    if (stripThe(stripPunct(canonical)) === stripThe(stripPunct(lower))) {
+                        add(alias);
+                    }
+                }
+            }
+            return out;
+        }
+
+        function findDramaElementOnPage(titles, year = '') {
+            const article = document.querySelector('.entry-text article');
+            if (!article) return null;
+            const candidates = buildTitleCandidates(titles);
+            if (!candidates.length) return null;
+            const targetYear = String(year || '').match(/\b(19\d\d|20\d\d)\b/)?.[1] || '';
+
+            let bestEl = null;
+            let bestScore = 0;
+
+            const scoreMatch = (rawText, rowText = '') => {
+                const normText = stripThe(stripPunct(rawText));
+                if (!normText) return 0;
+                let score = 0;
+                for (const cand of candidates) {
+                    if (normText === cand) {
+                        score = Math.max(score, 100);
+                    } else if (cand.length >= 4 && normText.length >= 4 && (normText.startsWith(cand + ' ') || cand.startsWith(normText + ' '))) {
+                        score = Math.max(score, 72);
+                    } else if (cand.length >= 5 && normText.includes(cand)) {
+                        score = Math.max(score, 52);
+                    }
+                }
+                if (score > 0 && targetYear) {
+                    const context = String(rawText) + ' ' + String(rowText);
+                    if (context.includes(targetYear)) score += 30;
+                }
+                return score;
+            };
+
+            // Pass 1: Wrapped .sfx-drama-title spans
+            for (const el of article.querySelectorAll('.sfx-drama-title')) {
+                const name = el.getAttribute('data-name') || el.textContent || '';
+                const row = el.closest('tr, li, p, .sfx-completed-drama-item');
+                const sc = scoreMatch(name, row ? row.textContent : '');
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestEl = el;
+                }
+            }
+            if (bestEl) return bestEl;
+
+            // Pass 2: Unwrapped listing rows (if drama title popover is disabled)
+            const rows = article.querySelectorAll('.sfx-completed-drama-item, p, li, tr');
+            for (const row of rows) {
+                if (row.closest('#sfx-old-view-bar, .sfx-filter-container, .admonition')) continue;
+                const text = row.textContent || '';
+                if (!text.trim()) continue;
+                const lines = text.split(/\r?\n/);
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (trimmed.length < 2) continue;
+                    const beforeBracket = trimmed.split('[')[0].replace(/^(?:\(reup\)|\(redo\))\s*/i, '').trim();
+                    const sc = scoreMatch(beforeBracket, trimmed);
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        bestEl = row;
+                    }
+                }
+            }
+            return bestScore >= 52 ? bestEl : null;
+        }
+
+        function ensureElementVisibleForScroll(el) {
+            if (!el) return;
+            const completedItem = el.closest ? el.closest('.sfx-completed-drama-item') : null;
+            if (completedItem && completedItem.style.display === 'none') {
+                const allChip = document.querySelector('.sfx-filter-container .sfx-filter-chip[data-key="all"]');
+                if (allChip) allChip.click();
+            }
+        }
+
+        async function fetchCinemetaMetaCached(type, imdbId) {
+            const key = `${type}:${imdbId}`;
+            if (imdbMetaCache.has(key)) return imdbMetaCache.get(key);
+            try {
+                const raw = await makeSfxRequest(`https://v3-cinemeta.strem.io/meta/${type}/${imdbId}.json`, {}, 'GET', null, 6500);
+                const parsed = JSON.parse(raw);
+                const meta = (parsed && parsed.meta) ? parsed.meta : null;
+                imdbMetaCache.set(key, meta);
+                return meta;
+            } catch (_) {
+                imdbMetaCache.set(key, null);
+                return null;
+            }
+        }
+
+        function extractKnownForTitles(actorSummary) {
+            if (!actorSummary || typeof actorSummary !== 'string') return [];
+            const titles = [];
+            const cleaned = actorSummary.replace(/^(?:actor|actress|director|writer|producer|self)[,:]?\s*/i, '');
+            for (const part of cleaned.split(/,\s*/)) {
+                const title = part.replace(/\(\d{4}(?:[–-]\d{0,4})?\)/g, '').trim();
+                if (title.length >= 2) titles.push(title);
+            }
+            return titles.slice(0, 3);
+        }
+
+        async function searchImdbKorean(query, isStale) {
+            const q = String(query || '').trim();
+            if (!q) return { items: [], actorName: '', error: false };
+            const normQ = normalizeSearchKey(q);
+            const encoded = encodeURIComponent(q);
+
+            const [sgRes, cmSeriesRes, cmMovieRes] = await Promise.allSettled([
+                makeSfxRequest(`https://v3.sg.media-imdb.com/suggestion/x/${encoded}.json`, {}, 'GET', null, 6500).then(JSON.parse),
+                makeSfxRequest(`https://v3-cinemeta.strem.io/catalog/series/top/search=${encoded}.json`, {}, 'GET', null, 6500).then(JSON.parse),
+                makeSfxRequest(`https://v3-cinemeta.strem.io/catalog/movie/top/search=${encoded}.json`, {}, 'GET', null, 6500).then(JSON.parse)
+            ]);
+            if (isStale && isStale()) return { items: [], actorName: '', error: false };
+
+            const allFailed = sgRes.status === 'rejected' && cmSeriesRes.status === 'rejected' && cmMovieRes.status === 'rejected';
+            if (allFailed) return { items: [], actorName: '', error: true };
+
+            const sgItems = (sgRes.status === 'fulfilled' && Array.isArray(sgRes.value?.d)) ? sgRes.value.d : [];
+            const cmSeries = (cmSeriesRes.status === 'fulfilled' && Array.isArray(cmSeriesRes.value?.metas)) ? cmSeriesRes.value.metas : [];
+            const cmMovies = (cmMovieRes.status === 'fulfilled' && Array.isArray(cmMovieRes.value?.metas)) ? cmMovieRes.value.metas : [];
+
+            const matchedSgActors = sgItems.filter(x => {
+                if (!x || typeof x.id !== 'string' || !x.id.startsWith('nm')) return false;
+                const normName = normalizeSearchKey(x.l);
+                if (!normName || !normQ) return false;
+                return normName === normQ || (normQ.length >= 2 && normName.startsWith(normQ));
+            });
+
+            const candidates = [];
+            const seenIds = new Set();
+            const addCandidate = (id, type, fallbackTitle, fallbackYear, fallbackPoster) => {
+                if (!id || !id.startsWith('tt') || seenIds.has(id)) return;
+                seenIds.add(id);
+                candidates.push({ id, type, fallbackTitle: fallbackTitle || '', fallbackYear: fallbackYear || '', fallbackPoster: fallbackPoster || '' });
+            };
+
+            const validQids = new Set(['tvSeries', 'tvMiniSeries', 'movie', 'tvMovie', 'tvSpecial', '']);
+            for (const x of sgItems.filter(i => i && typeof i.id === 'string' && i.id.startsWith('tt')).slice(0, 6)) {
+                const qid = x.qid || '';
+                if (!validQids.has(qid)) continue;
+                const type = (qid === 'movie' || qid === 'tvMovie') ? 'movie' : 'series';
+                addCandidate(x.id, type, x.l, x.y ? String(x.y) : '', x.i?.imageUrl || '');
+            }
+            for (const m of cmSeries.slice(0, 12)) {
+                addCandidate(m.id, 'series', m.name, m.releaseInfo || '', m.poster || '');
+            }
+            for (const m of cmMovies.slice(0, 4)) {
+                addCandidate(m.id, 'movie', m.name, m.releaseInfo || '', m.poster || '');
+            }
+
+            // Short stage-name actor fallback (e.g. "IU", "Suzy") using known-for title & optional TMDb person credits
+            let tmdbActorExtras = [];
+            let detectedActorName = matchedSgActors.length > 0 ? (matchedSgActors[0].l || '') : '';
+            if (matchedSgActors.length > 0 && candidates.length < 6) {
+                const topActor = matchedSgActors[0];
+                const kfTitles = extractKnownForTitles(topActor.s);
+                const kfPromises = kfTitles.map(kf =>
+                    makeSfxRequest(`https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(kf)}.json`, {}, 'GET', null, 5500)
+                        .then(JSON.parse)
+                        .catch(() => null)
+                );
+                const kfResults = await Promise.all(kfPromises);
+                for (const res of kfResults) {
+                    const metas = Array.isArray(res?.metas) ? res.metas : [];
+                    for (const m of metas.slice(0, 3)) {
+                        addCandidate(m.id, 'series', m.name, m.releaseInfo || '', m.poster || '');
+                    }
+                }
+            }
+
+            // Additive TMDb actor TV credits lookup when user already configured TMDb credentials
+            if (matchedSgActors.length > 0) {
+                const { readToken, apiKey } = getTmdbCredentials();
+                if (readToken || apiKey) {
+                    try {
+                        const headers = { 'Accept': 'application/json' };
+                        if (readToken) headers['Authorization'] = `Bearer ${readToken}`;
+                        const pUrl = `https://api.themoviedb.org/3/search/person?query=${encoded}&include_adult=false` + (apiKey ? `&api_key=${encodeURIComponent(apiKey)}` : '');
+                        const pData = JSON.parse(await makeSfxRequest(pUrl, headers, 'GET', null, 5500));
+                        const topPerson = (pData?.results || []).find(p => normalizeSearchKey(p.name) === normQ || normalizeSearchKey(p.name).startsWith(normQ));
+                        if (topPerson && topPerson.id) {
+                            detectedActorName = detectedActorName || topPerson.name;
+                            const cUrl = `https://api.themoviedb.org/3/person/${topPerson.id}/tv_credits` + (apiKey ? `?api_key=${encodeURIComponent(apiKey)}` : '');
+                            const cData = JSON.parse(await makeSfxRequest(cUrl, headers, 'GET', null, 5500));
+                            const krTv = (cData?.cast || [])
+                                .filter(c => isItemKorean(c) && c.name)
+                                .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+                                .slice(0, 10);
+                            tmdbActorExtras = krTv.map(c => ({
+                                key: `tmdb-tv:${c.id}`,
+                                imdbId: '',
+                                title: c.name,
+                                year: (c.first_air_date || '').slice(0, 4),
+                                mediaType: 'tv',
+                                imdbRating: c.vote_average ? c.vote_average.toFixed(1) : '',
+                                poster: c.poster_path ? `https://image.tmdb.org/t/p/w185${c.poster_path}` : '',
+                                cast: topPerson.name ? [topPerson.name] : [],
+                                genres: [],
+                                matchedActor: topPerson.name || detectedActorName,
+                                mdlUrl: '',
+                                sources: ['IMDb']
+                            }));
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            if (isStale && isStale()) return { items: [], actorName: '', error: false };
+
+            const capped = candidates.slice(0, 16);
+            const metas = await Promise.all(capped.map(async c => {
+                const meta = await fetchCinemetaMetaCached(c.type, c.id);
+                return { c, meta };
+            }));
+
+            const items = [];
+            const actorNorm = normalizeSearchKey(detectedActorName);
+            for (const { c, meta } of metas) {
+                // Strictly Korean only: require verified country from Cinemeta meta
+                if (!meta || !isKoreanCountryString(meta.country)) continue;
+                const castArr = Array.isArray(meta.cast) ? meta.cast : [];
+                let matchedActor = '';
+                for (const member of castArr) {
+                    const mNorm = normalizeSearchKey(member);
+                    if (mNorm && ((normQ.length >= 2 && mNorm === normQ) || (normQ.length >= 4 && mNorm.includes(normQ)) || (actorNorm && mNorm === actorNorm))) {
+                        matchedActor = member;
+                        break;
+                    }
+                }
+                const yearStr = (String(meta.releaseInfo || meta.year || c.fallbackYear || '').match(/\b(19\d\d|20\d\d)\b/) || [])[1] || '';
+                items.push({
+                    key: `imdb:${c.id}`,
+                    imdbId: c.id,
+                    title: meta.name || c.fallbackTitle,
+                    year: yearStr,
+                    mediaType: c.type === 'movie' ? 'movie' : 'tv',
+                    imdbRating: (meta.imdbRating && meta.imdbRating !== 'N/A') ? String(meta.imdbRating) : '',
+                    poster: meta.poster || c.fallbackPoster || '',
+                    cast: castArr.slice(0, 4),
+                    genres: Array.isArray(meta.genres) ? meta.genres.slice(0, 3) : [],
+                    matchedActor,
+                    mdlUrl: '',
+                    sources: ['IMDb']
+                });
+            }
+
+            for (const extra of tmdbActorExtras) {
+                const extraNorm = stripThe(stripPunct(extra.title));
+                const dup = items.some(it => stripThe(stripPunct(it.title)) === extraNorm && (!it.year || !extra.year || Math.abs(parseInt(it.year, 10) - parseInt(extra.year, 10)) <= 1));
+                if (!dup) items.push(extra);
+            }
+
+            const hasActorHits = items.some(i => i.matchedActor);
+            return { items, actorName: hasActorHits ? (items.find(i => i.matchedActor)?.matchedActor || detectedActorName) : '', error: false };
+        }
+
+        function parseMdlRichCards(html) {
+            const results = [];
+            if (!html || typeof html !== 'string' || isMdlCloudflareBlocked(html)) return results;
+            if (typeof DOMParser === 'undefined') return results;
+            try {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const cards = doc.querySelectorAll('div[id^="mdl-"]');
+                cards.forEach(card => {
+                    const link = card.querySelector('h6.title a, h6.text-primary a, h6 a');
+                    if (!link) return;
+                    let href = link.getAttribute('href') || '';
+                    if (href.startsWith('/')) href = 'https://mydramalist.com' + href;
+                    if (!href || href.includes('/people/') || href.includes('/article/')) return;
+                    const title = link.textContent.trim();
+                    const mutedEl = card.querySelector('.text-muted');
+                    const muted = mutedEl ? mutedEl.textContent.trim() : '';
+                    if (isMdlForeignMuted(muted)) return;
+                    if (muted && !isMdlKoreanMuted(muted)) return;
+                    const yearMatch = muted.match(/\b(19\d\d|20\d\d)\b/) || title.match(/\b(19\d\d|20\d\d)\b/);
+                    const year = yearMatch ? yearMatch[1] : '';
+                    const imgEl = card.querySelector('img');
+                    let poster = imgEl ? (imgEl.getAttribute('data-src') || imgEl.getAttribute('src') || '') : '';
+                    if (poster.startsWith('data:')) poster = '';
+                    const scoreEl = card.querySelector('.score');
+                    const rawScore = scoreEl ? scoreEl.textContent.trim() : '';
+                    const rating = /^\d+(?:\.\d+)?$/.test(rawScore) ? rawScore : '';
+                    const isMovie = /\bmovie\b/i.test(muted);
+                    results.push({
+                        key: `mdl:${href}`,
+                        imdbId: '',
+                        title,
+                        year,
+                        mediaType: isMovie ? 'movie' : 'tv',
+                        imdbRating: '',
+                        mdlRating: rating,
+                        poster,
+                        cast: [],
+                        genres: [],
+                        matchedActor: '',
+                        mdlUrl: href,
+                        sources: ['MDL']
+                    });
+                });
+            } catch (_) {}
+            return results;
+        }
+
+        function parseMdlPeopleCards(html, normQ) {
+            const people = [];
+            if (!html || typeof html !== 'string' || isMdlCloudflareBlocked(html) || typeof DOMParser === 'undefined') return people;
+            try {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                for (const card of doc.querySelectorAll('div[id^="mdl-"]')) {
+                    const link = card.querySelector('h6.title a[href*="/people/"], a[href*="/people/"]');
+                    if (!link) continue;
+                    const name = link.textContent.trim();
+                    const mutedEl = card.querySelector('.text-muted');
+                    const muted = mutedEl ? mutedEl.textContent.trim() : '';
+                    if (muted && !isMdlKoreanMuted(muted)) continue;
+                    const normName = normalizeSearchKey(name);
+                    if (!normName || (normName !== normQ && !(normQ.length >= 2 && normName.startsWith(normQ)))) continue;
+                    let url = link.getAttribute('href') || '';
+                    if (url.startsWith('/')) url = 'https://mydramalist.com' + url;
+                    people.push({ name, url, exact: normName === normQ });
+                }
+            } catch (_) {}
+            people.sort((a, b) => Number(b.exact) - Number(a.exact));
+            return people;
+        }
+
+        function parseMdlPersonDramas(html, actorName) {
+            const dramas = [];
+            if (!html || typeof html !== 'string' || isMdlCloudflareBlocked(html) || typeof DOMParser === 'undefined') return dramas;
+            try {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const headings = Array.from(doc.querySelectorAll('h5, h4, h3'));
+                const dramaHeading = headings.find(h => /^drama$/i.test((h.textContent || '').trim()));
+                if (!dramaHeading) return dramas;
+                let next = dramaHeading.nextElementSibling;
+                let table = null;
+                while (next && !/^H[1-5]$/i.test(next.tagName)) {
+                    if (next.tagName === 'TABLE') { table = next; break; }
+                    const inner = next.querySelector && next.querySelector('table');
+                    if (inner) { table = inner; break; }
+                    next = next.nextElementSibling;
+                }
+                if (!table) return dramas;
+                for (const row of table.querySelectorAll('tbody tr, tr')) {
+                    const link = row.querySelector('td.title a[href], a[href^="/"]');
+                    if (!link) continue;
+                    let href = link.getAttribute('href') || '';
+                    if (href.includes('/people/') || href.includes('/article/')) continue;
+                    if (href.startsWith('/')) href = 'https://mydramalist.com' + href;
+                    const title = link.textContent.trim();
+                    if (!title) continue;
+                    const yearText = (row.querySelector('td.year')?.textContent || '').trim();
+                    const year = (yearText.match(/\b(19\d\d|20\d\d)\b/) || [])[1] || '';
+                    const roleText = (row.querySelector('td.role')?.textContent || '').trim();
+                    const ratingText = (row.querySelector('td.rating .text-md, td.rating')?.textContent || '').trim();
+                    const rating = /^\d+(?:\.\d+)?$/.test(ratingText) ? ratingText : '';
+                    dramas.push({
+                        key: `mdl:${href}`,
+                        imdbId: '',
+                        title,
+                        year,
+                        mediaType: 'tv',
+                        imdbRating: '',
+                        mdlRating: rating,
+                        poster: '',
+                        cast: actorName ? [actorName] : [],
+                        genres: [],
+                        matchedActor: actorName || '',
+                        mdlUrl: href,
+                        isMainRole: /main\s*role/i.test(roleText),
+                        sources: ['MDL']
+                    });
+                }
+                dramas.sort((a, b) => {
+                    if (a.isMainRole !== b.isMainRole) return a.isMainRole ? -1 : 1;
+                    return (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0);
+                });
+            } catch (_) {}
+            return dramas.slice(0, 12);
+        }
+
+        async function searchMdlKorean(query, isStale) {
+            const q = String(query || '').trim();
+            if (!q) return { items: [], blocked: false, actorName: '' };
+            const normQ = normalizeSearchKey(q);
+            const encoded = encodeURIComponent(q);
+            const headers = { 'Accept': 'text/html,application/xhtml+xml' };
+
+            const [titleRes, peopleRes] = await Promise.allSettled([
+                makeSfxRequest(`https://mydramalist.com/search?q=${encoded}&adv=titles&ty=68&co=3&so=relevance`, headers, 'GET', null, 7000),
+                makeSfxRequest(`https://mydramalist.com/search?q=${encoded}&adv=people`, headers, 'GET', null, 7000)
+            ]);
+            if (isStale && isStale()) return { items: [], blocked: false, actorName: '' };
+
+            const titleHtml = titleRes.status === 'fulfilled' ? titleRes.value : '';
+            const peopleHtml = peopleRes.status === 'fulfilled' ? peopleRes.value : '';
+            const blocked = (titleRes.status === 'rejected' && peopleRes.status === 'rejected') ||
+                (isMdlCloudflareBlocked(titleHtml) && isMdlCloudflareBlocked(peopleHtml));
+            if (blocked) return { items: [], blocked: true, actorName: '' };
+
+            const items = parseMdlRichCards(titleHtml);
+            let actorName = '';
+            const people = parseMdlPeopleCards(peopleHtml, normQ);
+            if (people.length > 0) {
+                const topPerson = people[0];
+                actorName = topPerson.name;
+                try {
+                    const personHtml = await makeSfxRequest(topPerson.url, headers, 'GET', null, 7000);
+                    if (!(isStale && isStale())) {
+                        const actorDramas = parseMdlPersonDramas(personHtml, topPerson.name);
+                        const seenUrls = new Set(items.map(i => i.mdlUrl));
+                        for (const d of actorDramas) {
+                            if (!seenUrls.has(d.mdlUrl)) {
+                                seenUrls.add(d.mdlUrl);
+                                items.push(d);
+                            }
+                        }
+                    }
+                } catch (_) {}
+            }
+            return { items, blocked: false, actorName };
+        }
+
+        async function searchKoreanIntegrated(query, sources, isStale) {
+            const q = String(query || '').trim();
+            const srcMode = ['both', 'imdb', 'mydramalist'].includes(sources) ? sources : 'both';
+            const cacheKey = `${srcMode}:${q.toLowerCase()}`;
+            if (integratedSearchCache.has(cacheKey)) {
+                return integratedSearchCache.get(cacheKey);
+            }
+
+            const runImdb = srcMode === 'both' || srcMode === 'imdb';
+            const runMdl = srcMode === 'both' || srcMode === 'mydramalist';
+
+            const [imdbOut, mdlOut] = await Promise.all([
+                runImdb ? searchImdbKorean(q, isStale) : Promise.resolve({ items: [], actorName: '', error: false }),
+                runMdl ? searchMdlKorean(q, isStale) : Promise.resolve({ items: [], blocked: false, actorName: '' })
+            ]);
+            if (isStale && isStale()) return null;
+
+            // Merge & deduplicate by normalized title + compatible year
+            const merged = [];
+            const addOrMerge = (item) => {
+                const normTitle = stripThe(stripPunct(item.title));
+                if (!normTitle) return;
+                const existing = merged.find(m => {
+                    const mNorm = stripThe(stripPunct(m.title));
+                    if (mNorm !== normTitle) return false;
+                    if (!m.year || !item.year) return true;
+                    return Math.abs(parseInt(m.year, 10) - parseInt(item.year, 10)) <= 1;
+                });
+                if (existing) {
+                    if (!existing.imdbId && item.imdbId) existing.imdbId = item.imdbId;
+                    if (!existing.imdbRating && item.imdbRating) existing.imdbRating = item.imdbRating;
+                    if (!existing.mdlRating && item.mdlRating) existing.mdlRating = item.mdlRating;
+                    if (!existing.mdlUrl && item.mdlUrl) existing.mdlUrl = item.mdlUrl;
+                    if (!existing.poster && item.poster) existing.poster = item.poster;
+                    if ((!existing.cast || !existing.cast.length) && item.cast?.length) existing.cast = item.cast;
+                    if (!existing.matchedActor && item.matchedActor) existing.matchedActor = item.matchedActor;
+                    if (existing.mediaType !== 'tv' && item.mediaType === 'tv') existing.mediaType = 'tv';
+                    for (const s of (item.sources || [])) {
+                        if (!existing.sources.includes(s)) existing.sources.push(s);
+                    }
+                } else {
+                    merged.push({ ...item, sources: [...(item.sources || [])] });
+                }
+            };
+
+            for (const it of imdbOut.items) addOrMerge(it);
+            for (const it of mdlOut.items) addOrMerge(it);
+
+            const normQ = stripThe(stripPunct(q));
+            const actorHeader = imdbOut.actorName || mdlOut.actorName || '';
+            const actorMode = !!actorHeader;
+
+            merged.sort((a, b) => {
+                const aNorm = stripThe(stripPunct(a.title));
+                const bNorm = stripThe(stripPunct(b.title));
+                if (aNorm === normQ && bNorm !== normQ) return -1;
+                if (bNorm === normQ && aNorm !== normQ) return 1;
+                if (actorMode) {
+                    const aRelevant = (a.matchedActor || aNorm.includes(normQ)) ? 1 : 0;
+                    const bRelevant = (b.matchedActor || bNorm.includes(normQ)) ? 1 : 0;
+                    if (aRelevant !== bRelevant) return bRelevant - aRelevant;
+                    const aTv = a.mediaType === 'tv' ? 1 : 0;
+                    const bTv = b.mediaType === 'tv' ? 1 : 0;
+                    if (aTv !== bTv) return bTv - aTv;
+                    const aAct = a.matchedActor ? 1 : 0;
+                    const bAct = b.matchedActor ? 1 : 0;
+                    if (aAct !== bAct) return bAct - aAct;
+                }
+                const aRel = aNorm.includes(normQ) ? 2 : (a.matchedActor ? 1 : 0);
+                const bRel = bNorm.includes(normQ) ? 2 : (b.matchedActor ? 1 : 0);
+                if (aRel !== bRel) return bRel - aRel;
+                const aRating = parseFloat(a.imdbRating || a.mdlRating || '0') || 0;
+                const bRating = parseFloat(b.imdbRating || b.mdlRating || '0') || 0;
+                if (aRating !== bRating) return bRating - aRating;
+                return (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0);
+            });
+
+            let errorNotice = '';
+            if (srcMode === 'mydramalist' && mdlOut.blocked) {
+                errorNotice = 'MyDramaList blocked the request (Cloudflare challenge). Try switching Search Sources to IMDb & MyDramaList in Settings.';
+            } else if (srcMode === 'both' && imdbOut.error && mdlOut.blocked) {
+                errorNotice = 'Unable to reach IMDb or MyDramaList right now. Please try again.';
+            }
+
+            const result = { items: merged, actorHeader, errorNotice, mdlBlocked: !!mdlOut.blocked };
+            if (!errorNotice) {
+                integratedSearchCache.set(cacheKey, result);
+            }
+            return result;
+        }
+
+        function mountCommandPalette() {
+            const palette = document.createElement('dialog');
+            palette.id = 'sfx-cmd-palette';
+            palette.className = 'sfx-cmd-idle';
+            palette.setAttribute('closedby', 'any');
+            palette.setAttribute('aria-label', 'Korean Drama Search Command Palette');
+            palette.innerHTML = `
+                <div class="sfx-cmd-header">
+                    <svg class="sfx-cmd-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+                    <input type="text" id="sfx-cmd-input" placeholder="Search Korean dramas or cast..." autocomplete="off" spellcheck="false" aria-label="Search Korean dramas or cast" />
+                    <button type="button" id="sfx-cmd-clear" aria-label="Clear search" title="Clear search" hidden>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                    </button>
+                </div>
+                <div id="sfx-cmd-status" role="status" aria-live="polite" hidden></div>
+                <div id="sfx-cmd-results" role="listbox" aria-label="Search results"></div>
+                <div class="sfx-cmd-footer">
+                    <div class="sfx-cmd-hints">
+                        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+                        <span><kbd>↵</kbd> Go to SinFlix</span>
+                        <span><kbd>Esc</kbd> Close</span>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(palette);
+
+            const inputEl = palette.querySelector('#sfx-cmd-input');
+            const clearBtn = palette.querySelector('#sfx-cmd-clear');
+            const statusEl = palette.querySelector('#sfx-cmd-status');
+            const resultsEl = palette.querySelector('#sfx-cmd-results');
+
+            let currentItems = [];
+            let activeIdx = -1;
+            let searchGen = 0;
+            let navGen = 0;
+            let debounceTimer = null;
+            let statusTimer = null;
+            const missingKeys = new Set();
+
+            const setStatus = (message, tone = 'info', autoHideMs = 0) => {
+                clearTimeout(statusTimer);
+                if (!message) {
+                    statusEl.hidden = true;
+                    statusEl.textContent = '';
+                    return;
+                }
+                palette.classList.remove('sfx-cmd-idle');
+                statusEl.dataset.tone = tone;
+                statusEl.innerHTML = tone === 'progress'
+                    ? `${createAppleSpinner(14)}<span>${escapeHtml(message)}</span>`
+                    : escapeHtml(message);
+                statusEl.hidden = false;
+                if (autoHideMs > 0) {
+                    statusTimer = setTimeout(() => setStatus(''), autoHideMs);
+                }
+            };
+
+            const setActiveIndex = (idx) => {
+                const rows = resultsEl.querySelectorAll('.sfx-cmd-item');
+                if (!rows.length) { activeIdx = -1; return; }
+                activeIdx = Math.max(0, Math.min(idx, rows.length - 1));
+                rows.forEach((row, i) => {
+                    const active = i === activeIdx;
+                    row.classList.toggle('sfx-cmd-active', active);
+                    row.setAttribute('aria-selected', String(active));
+                    if (active) row.scrollIntoView({ block: 'nearest' });
+                });
+            };
+
+            const resetPaletteState = () => {
+                searchGen++;
+                navGen++;
+                clearTimeout(debounceTimer);
+                clearTimeout(statusTimer);
+                inputEl.value = '';
+                clearBtn.hidden = true;
+                currentItems = [];
+                activeIdx = -1;
+                missingKeys.clear();
+                resultsEl.replaceChildren();
+                statusEl.hidden = true;
+                statusEl.textContent = '';
+                palette.classList.add('sfx-cmd-idle');
+            };
+
+            const pickHighlightTarget = (el, itemTitle) => {
+                if (!el) return null;
+                if (el.classList?.contains('sfx-drama-title')) return el;
+                const inner = el.querySelector?.('.sfx-drama-title');
+                if (inner) return inner;
+                return el;
+            };
+
+            const navigateToItem = async (item, rowEl) => {
+                if (!item) return;
+                const myNav = ++navGen;
+                const titleYearLabel = item.year ? `${item.title} (${item.year})` : item.title;
+
+                let el = findDramaElementOnPage([item.title], item.year);
+                if (el) {
+                    ensureElementVisibleForScroll(el);
+                    const target = pickHighlightTarget(el, item.title);
+                    closePalette();
+                    await showDramaListing(target, { highlightClass: 'sfx-cmd-match-highlight', durationMs: 4500 });
+                    return;
+                }
+
+                if (completedDramasApi && completedDramasApi.hasSubsites() && !completedDramasApi.isLoaded()) {
+                    setStatus(`Loading Completed Dramas to locate "${titleYearLabel}"...`, 'progress');
+                    const res = await completedDramasApi.enableAndLoad();
+                    if (myNav !== navGen || !palette.open) return;
+                    if (res && res.ok) {
+                        el = findDramaElementOnPage([item.title], item.year);
+                        if (el) {
+                            ensureElementVisibleForScroll(el);
+                            const target = pickHighlightTarget(el, item.title);
+                            closePalette();
+                            await showDramaListing(target, { highlightClass: 'sfx-cmd-match-highlight', durationMs: 4500 });
+                            return;
+                        }
+                    } else if (res && res.errorMsg) {
+                        setStatus(res.errorMsg, 'error');
+                        return;
+                    }
+                }
+
+                missingKeys.add(item.key);
+                if (rowEl) {
+                    const titleRow = rowEl.querySelector('.sfx-cmd-title-row');
+                    if (titleRow && !titleRow.querySelector('.sfx-cmd-missing-indicator')) {
+                        const pageInd = titleRow.querySelector('.sfx-cmd-page-indicator');
+                        if (pageInd) pageInd.remove();
+                        const m = document.createElement('span');
+                        m.className = 'sfx-cmd-missing-indicator';
+                        m.textContent = 'Not on SinFlix';
+                        titleRow.appendChild(m);
+                    }
+                }
+                setStatus(`Not found on SinFlix — "${titleYearLabel}" isn't listed on this page or Completed Dramas.`, 'error');
+            };
+
+            const handleCopyMdl = async (item, btn) => {
+                if (!btn || btn.disabled) return;
+                const labelEl = btn.querySelector('span');
+                const origText = labelEl ? labelEl.textContent : 'MDL';
+                btn.disabled = true;
+                try {
+                    let url = item.mdlUrl || '';
+                    if (!url) {
+                        if (labelEl) labelEl.textContent = '…';
+                        setStatus(`Finding MyDramaList link for "${item.title}"...`, 'progress');
+                        const result = await resolveMdlDrama(item.title, item.year);
+                        url = result?.matched?.url || '';
+                        if (url && /^https:\/\/(?:www\.)?mydramalist\.com\/\d+(?:[-/]|$)/i.test(url)) {
+                            item.mdlUrl = url;
+                        } else {
+                            url = '';
+                        }
+                    }
+                    if (!url) {
+                        if (labelEl) labelEl.textContent = origText;
+                        setStatus(`No matching MyDramaList link found for "${item.title}".`, 'error', 4200);
+                        return;
+                    }
+                    await writePopoverClipboard(url);
+                    btn.classList.add('sfx-cmd-copied');
+                    if (labelEl) labelEl.textContent = 'Copied ✓';
+                    setStatus(`MyDramaList link copied for "${item.title}".`, 'success', 3000);
+                    setTimeout(() => {
+                        btn.classList.remove('sfx-cmd-copied');
+                        if (labelEl) labelEl.textContent = origText;
+                    }, 2000);
+                } catch (_) {
+                    if (labelEl) labelEl.textContent = origText;
+                    setStatus('Couldn\'t copy the MyDramaList link. Please try again.', 'error', 4200);
+                } finally {
+                    btn.disabled = false;
+                }
+            };
+
+            const handleOpenTmdb = (item) => {
+                const displayName = item.year ? `${item.title} (${item.year})` : item.title;
+                activeDramaElement = findDramaElementOnPage([item.title], item.year) || null;
+                activeDramaName = displayName;
+                closePalette();
+                openTmdbModal(displayName);
+            };
+
+            const renderResults = (data, query) => {
+                currentItems = data?.items || [];
+                activeIdx = -1;
+                resultsEl.replaceChildren();
+                palette.classList.remove('sfx-cmd-idle');
+
+                if (data?.errorNotice) {
+                    setStatus(data.errorNotice, 'error');
+                }
+
+                if (!currentItems.length) {
+                    resultsEl.innerHTML = `<div class="sfx-cmd-empty"><strong>No Korean results found</strong><span>Nothing found for "<em>${escapeHtml(query)}</em>".</span></div>`;
+                    return;
+                }
+
+                if (data.actorHeader) {
+                    const banner = document.createElement('div');
+                    banner.className = 'sfx-cmd-actor-banner';
+                    banner.textContent = `Featuring ${data.actorHeader}`;
+                    resultsEl.appendChild(banner);
+                }
+
+                currentItems.forEach((item, idx) => {
+                    const onPage = !!findDramaElementOnPage([item.title], item.year);
+                    const isMissing = !onPage && missingKeys.has(item.key);
+                    const row = document.createElement('div');
+                    row.className = 'sfx-cmd-item';
+                    row.setAttribute('role', 'option');
+                    row.setAttribute('aria-selected', 'false');
+                    row.dataset.idx = String(idx);
+
+                    const posterWrap = document.createElement('div');
+                    posterWrap.className = 'sfx-cmd-poster';
+                    if (item.poster) {
+                        const img = document.createElement('img');
+                        img.src = item.poster;
+                        img.alt = '';
+                        img.loading = 'lazy';
+                        img.onerror = () => { posterWrap.textContent = 'KR'; };
+                        posterWrap.appendChild(img);
+                    } else {
+                        posterWrap.textContent = 'KR';
+                    }
+
+                    const info = document.createElement('div');
+                    info.className = 'sfx-cmd-info';
+
+                    const titleRow = document.createElement('div');
+                    titleRow.className = 'sfx-cmd-title-row';
+                    const titleSpan = document.createElement('span');
+                    titleSpan.className = 'sfx-cmd-title';
+                    titleSpan.textContent = item.title;
+                    titleRow.appendChild(titleSpan);
+                    if (item.year) {
+                        const yearSpan = document.createElement('span');
+                        yearSpan.className = 'sfx-cmd-year';
+                        yearSpan.textContent = item.year;
+                        titleRow.appendChild(yearSpan);
+                    }
+                    if (onPage) {
+                        const pageInd = document.createElement('span');
+                        pageInd.className = 'sfx-cmd-page-indicator';
+                        pageInd.textContent = 'On Page';
+                        titleRow.appendChild(pageInd);
+                    } else if (isMissing) {
+                        const missInd = document.createElement('span');
+                        missInd.className = 'sfx-cmd-missing-indicator';
+                        missInd.textContent = 'Not on SinFlix';
+                        titleRow.appendChild(missInd);
+                    }
+                    info.appendChild(titleRow);
+
+                    const meta = document.createElement('div');
+                    meta.className = 'sfx-cmd-meta';
+                    const addMetaSep = () => {
+                        const sep = document.createElement('span');
+                        sep.className = 'sfx-cmd-sep';
+                        sep.setAttribute('aria-hidden', 'true');
+                        sep.textContent = '·';
+                        meta.appendChild(sep);
+                    };
+                    const typeSpan = document.createElement('span');
+                    typeSpan.textContent = item.mediaType === 'movie' ? 'Movie' : 'TV Series';
+                    meta.appendChild(typeSpan);
+                    if (Array.isArray(item.genres) && item.genres.length > 0) {
+                        addMetaSep();
+                        const gSpan = document.createElement('span');
+                        gSpan.textContent = item.genres.slice(0, 2).join(', ');
+                        meta.appendChild(gSpan);
+                    }
+                    const scoreVal = item.imdbRating || item.mdlRating || '';
+                    if (scoreVal) {
+                        addMetaSep();
+                        const r = document.createElement('span');
+                        r.className = 'sfx-cmd-rating';
+                        r.textContent = `★ ${scoreVal}`;
+                        meta.appendChild(r);
+                    }
+                    if (item.sources && item.sources.length > 0) {
+                        addMetaSep();
+                        const srcCap = document.createElement('span');
+                        srcCap.className = 'sfx-cmd-source-caption';
+                        srcCap.textContent = item.sources.join(' · ');
+                        meta.appendChild(srcCap);
+                    }
+                    info.appendChild(meta);
+
+                    if (item.cast && item.cast.length > 0) {
+                        const castEl = document.createElement('div');
+                        castEl.className = 'sfx-cmd-cast';
+                        castEl.textContent = item.cast.join(', ');
+                        info.appendChild(castEl);
+                    }
+
+                    const actions = document.createElement('div');
+                    actions.className = 'sfx-cmd-actions';
+
+                    const copyBtn = document.createElement('button');
+                    copyBtn.type = 'button';
+                    copyBtn.className = 'sfx-cmd-action-btn sfx-cmd-copy-mdl';
+                    copyBtn.title = 'Copy MyDramaList link';
+                    copyBtn.setAttribute('aria-label', 'Copy MyDramaList link');
+                    copyBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 13 4-4M8 15l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 3 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></svg><span>MDL</span>';
+                    copyBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        handleCopyMdl(item, copyBtn);
+                    });
+
+                    const tmdbBtn = document.createElement('button');
+                    tmdbBtn.type = 'button';
+                    tmdbBtn.className = 'sfx-cmd-action-btn sfx-cmd-open-tmdb';
+                    tmdbBtn.title = 'Open TMDb details';
+                    tmdbBtn.setAttribute('aria-label', 'Open TMDb details');
+                    tmdbBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" stroke="none"/></svg><span>TMDb</span>';
+                    tmdbBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        handleOpenTmdb(item);
+                    });
+
+                    actions.append(copyBtn, tmdbBtn);
+                    row.append(posterWrap, info, actions);
+
+                    row.addEventListener('click', () => navigateToItem(item, row));
+                    row.addEventListener('mouseenter', () => setActiveIndex(idx));
+                    resultsEl.appendChild(row);
+                });
+
+                setActiveIndex(0);
+            };
+
+            const runSearch = async (rawQuery) => {
+                const q = String(rawQuery || '').trim();
+                const myGen = ++searchGen;
+                if (q.length < 2) {
+                    setStatus('');
+                    currentItems = [];
+                    activeIdx = -1;
+                    resultsEl.replaceChildren();
+                    palette.classList.add('sfx-cmd-idle');
+                    return;
+                }
+                const sources = getSetting('sfx-search-integration-sources', 'both');
+                setStatus('Searching Korean titles & cast...', 'progress');
+                const data = await searchKoreanIntegrated(q, sources, () => myGen !== searchGen || !palette.open);
+                if (myGen !== searchGen || !palette.open || !data) return;
+                setStatus('');
+                renderResults(data, q);
+            };
+
+            const openPalette = () => {
+                resetPaletteState();
+                if (!palette.open) palette.showModal();
+                setTimeout(() => { inputEl.focus(); }, 20);
+            };
+
+            const closePalette = () => {
+                resetPaletteState();
+                if (palette.open) palette.close();
+            };
+
+            clearBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                resetPaletteState();
+                inputEl.focus();
+            });
+
+            inputEl.addEventListener('input', () => {
+                clearBtn.hidden = inputEl.value.length === 0;
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(() => runSearch(inputEl.value), 320);
+            });
+
+            inputEl.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setActiveIndex(activeIdx + 1);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveIndex(activeIdx - 1);
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (activeIdx >= 0 && currentItems[activeIdx]) {
+                        const row = resultsEl.querySelector(`.sfx-cmd-item[data-idx="${activeIdx}"]`);
+                        navigateToItem(currentItems[activeIdx], row);
+                    } else {
+                        clearTimeout(debounceTimer);
+                        runSearch(inputEl.value);
+                    }
+                }
+            });
+
+            palette.addEventListener('close', () => {
+                resetPaletteState();
+            });
+            if (!('closedBy' in HTMLDialogElement.prototype)) {
+                const outside = e => { const r = palette.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+                let pressedOutside = false;
+                palette.addEventListener('pointerdown', e => { pressedOutside = e.button === 0 && outside(e); });
+                palette.addEventListener('pointerup', e => { if (e.button === 0 && pressedOutside && outside(e)) closePalette(); });
+            }
+
+            openCommandPaletteFn = openPalette;
+            closeCommandPaletteFn = closePalette;
+        }
+
+        mountCommandPalette();
 
         // Create and append the back-to-top button
         const topBtn = document.createElement('button');
